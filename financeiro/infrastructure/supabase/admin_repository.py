@@ -49,6 +49,7 @@ class SupabaseAdminRepository:
                 "tooltip": c["tooltip"],
                 "ano": ano_destino,
                 "is_cartao": c.get("is_cartao", 0),
+                "permite_multiplos": c.get("permite_multiplos", 1 if c.get("is_cartao") else 0),
             }).execute()
             cat_map[c["id"]] = new_cat_response.data[0]["id"]
             if c.get("conta_vinculada_id"):
@@ -143,7 +144,7 @@ class SupabaseAdminRepository:
         
         # Duplicar rendimentos - lançamentos
         rend_lanc_response = client.table("rendimentos_lancamentos") \
-            .select("mes, local_id, tipo, valor, nota") \
+            .select("mes, local_id, tipo, valor, nota, ignorar_reflexo") \
             .eq("ano", ano_origem) \
             .execute()
         
@@ -158,7 +159,8 @@ class SupabaseAdminRepository:
                 "local_id": novo_local_id,
                 "tipo": rl["tipo"],
                 "valor": rl["valor"],
-                "nota": rl["nota"]
+                "nota": rl["nota"],
+                "ignorar_reflexo": bool(rl.get("ignorar_reflexo", False)),
             })
         
         if rend_lanc_insert:

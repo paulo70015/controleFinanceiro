@@ -14,6 +14,8 @@ class CategoriasUseCases:
         return int(conta_vinculada_id)
 
     def criar(self, payload: dict) -> None:
+        is_cartao = int(payload.get("is_cartao", 0))
+        permite_multiplos = 1 if (is_cartao or int(payload.get("permite_multiplos", 0))) else 0
         categoria = Categoria(
             ano=int(payload["ano"]),
             nome=payload["nome"],
@@ -21,7 +23,8 @@ class CategoriasUseCases:
             conta_vinculada_id=self._validar_conta_vinculada(
                 payload.get("conta_vinculada_id")
             ),
-            is_cartao=int(payload.get("is_cartao", 0)),
+            is_cartao=is_cartao,
+            permite_multiplos=permite_multiplos,
             tooltip=payload.get("tooltip")
         )
         self.repository.add_categoria(categoria)

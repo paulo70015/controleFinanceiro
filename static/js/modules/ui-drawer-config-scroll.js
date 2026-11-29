@@ -1,4 +1,8 @@
 ﻿var drawerAtivo = null;
+const _DRAWERS_MAP = [
+  { nome: 'fixas', panelId: 'drawerFixas', tabId: 'tabFixas' },
+  { nome: 'metas', panelId: 'drawerMetas', tabId: 'tabMetas' }
+];
 function toggleDrawer(nome) {
   if (!nome || drawerAtivo === nome) {
     fecharDrawer();
@@ -9,28 +13,24 @@ function toggleDrawer(nome) {
 function abrirDrawer(nome) {
   fecharDrawer(false);
   drawerAtivo = nome;
-  const drawerFixas = document.getElementById('drawerFixas');
-  const drawerMetas = document.getElementById('drawerMetas');
   const drawerOverlay = document.getElementById('drawerOverlay');
-  const tabFixas = document.getElementById('tabFixas');
-  const tabMetas = document.getElementById('tabMetas');
-  if (drawerFixas) drawerFixas.classList.toggle('open', nome === 'fixas');
-  if (drawerMetas) drawerMetas.classList.toggle('open', nome === 'metas');
+  _DRAWERS_MAP.forEach(d => {
+    const panel = document.getElementById(d.panelId);
+    const tab = document.getElementById(d.tabId);
+    if (panel) panel.classList.toggle('open', nome === d.nome);
+    if (tab) tab.classList.toggle('ativo', nome === d.nome);
+  });
   if (drawerOverlay) drawerOverlay.classList.add('show');
-  if (tabFixas) tabFixas.classList.toggle('ativo', nome === 'fixas');
-  if (tabMetas) tabMetas.classList.toggle('ativo', nome === 'metas');
 }
 function fecharDrawer(resetAtivo = true) {
-  const drawerFixas = document.getElementById('drawerFixas');
-  const drawerMetas = document.getElementById('drawerMetas');
   const drawerOverlay = document.getElementById('drawerOverlay');
-  const tabFixas = document.getElementById('tabFixas');
-  const tabMetas = document.getElementById('tabMetas');
-  if (drawerFixas) drawerFixas.classList.remove('open');
-  if (drawerMetas) drawerMetas.classList.remove('open');
+  _DRAWERS_MAP.forEach(d => {
+    const panel = document.getElementById(d.panelId);
+    const tab = document.getElementById(d.tabId);
+    if (panel) panel.classList.remove('open');
+    if (tab) tab.classList.remove('ativo');
+  });
   if (drawerOverlay) drawerOverlay.classList.remove('show');
-  if (tabFixas) tabFixas.classList.remove('ativo');
-  if (tabMetas) tabMetas.classList.remove('ativo');
   if (resetAtivo) drawerAtivo = null;
 }
 

@@ -95,6 +95,7 @@ class RendimentosUseCases:
             tipo=tipo,
             valor=valor,
             nota=nota,
+            ignorar_reflexo=bool(payload.get("ignorar_reflexo", False)),
         )
         lancamento_id = self.repository.add_lancamento(lanc)
         # BUG-10: reflexo em passo separado — se falhar, remove o lançamento
@@ -110,6 +111,7 @@ class RendimentosUseCases:
         tipo, valor, nota = self._validar_payload_lancamento(payload)
         ano = int(payload["ano"])
         local_id = int(payload["local_id"])
+        ignorar_reflexo = bool(payload.get("ignorar_reflexo", False))
         mes_inicio = int(payload.get("mes_inicio", 1))
         # BUG-6: valida mês inicial antes de gerar linhas (evita mês 0/negativo)
         if not 1 <= mes_inicio <= 12:
@@ -125,6 +127,7 @@ class RendimentosUseCases:
                     tipo=tipo,
                     valor=valor,
                     nota=nota,
+                    ignorar_reflexo=ignorar_reflexo,
                 )
                 lancamento_id = self.repository.add_lancamento(lanc)
                 criados.append(lancamento_id)
@@ -137,7 +140,15 @@ class RendimentosUseCases:
 
     def editar_lancamento(self, lancamento_id: int, payload: dict) -> None:
         tipo, valor, nota = self._validar_payload_lancamento(payload)
-        self.repository.update_lancamento(lancamento_id, tipo, valor, nota)
+        lanc_atual = self.repository.get_lancamento_by_id(lancamento_id)
+        if "ignorar_reflexo" in payload:
+            ignorar_reflexo = bool(payload.get("ignorar_reflexo"))
+        else:
+            ignorar_reflexo = bool(lanc_atual.get("ignorar_reflexo", False)) if lanc_atual else False
+
+        self.repository.update_lancamento(
+            lancamento_id, tipo, valor, nota, ignorar_reflexo=ignorar_reflexo
+        )
         # Recalcula o reflexo (upsert) ou o remove se não deve mais refletir.
         if self.contas_repository is not None:
             lanc = self.repository.get_lancamento_by_id(lancamento_id)
@@ -180,19 +191,28 @@ class RendimentosUseCases:
     # Reflexo automático na conta vinculada
     # ------------------------------------------------------------------
 
-    def _local_para_reflexo(self, lanc_tipo: str, lanc_nota: str, lanc_valor: float, local_id: int):
+    def _local_para_reflexo(
+        self,
+        lanc_tipo: str,
+        lanc_nota: str,
+        lanc_valor: float,
+        local_id: int,
+        ignorar_reflexo: bool = False,
+    ):
         """
         Retorna o local de rendimento quando o lançamento deve refletir na
         conta corrente vinculada; caso contrário, None.
 
-        Visão B (conta = patrimônio total): apenas aportes e rendimentos
-        refletem; saques não (resgate é conversão interna — o dinheiro já
-        está contabilizado na conta). Apenas lançamentos reais (não
-        'Projeção'), com valor != 0, de local com conta vinculada.
+        Aportes e rendimentos refletem como crédito (+valor); saques refletem
+        como débito (-valor), permitindo compensar transferências entre locais
+        ou contas. Lançamentos marcados com `ignorar_reflexo`, notas 'Projeção'
+        ou valor 0 não refletem.
         """
         if self.contas_repository is None:
             return None
-        if lanc_tipo not in ("aporte", "rendimento"):
+        if ignorar_reflexo:
+            return None
+        if lanc_tipo not in ("aporte", "rendimento", "saque"):
             return None
         if (lanc_nota or "").strip() == "Projeção":
             return None
@@ -221,33 +241,38 @@ class RendimentosUseCases:
             tipo=lanc_dict["tipo"],
             valor=float(lanc_dict["valor"] or 0),
             nota=lanc_dict.get("nota") or "",
+            ignorar_reflexo=bool(lanc_dict.get("ignorar_reflexo", False)),
         )
 
     def _refletir_em_conta_vinculada(self, lanc: RendimentoLancamento, lancamento_id: int) -> None:
         """
         Cria ou atualiza a movimentação refletida do lançamento na conta
-        vinculada ao local. Se o lançamento não deve mais refletir, remove
-        a movimentação existente (vínculo por rendimento_lancamento_id).
+        vinculada ao local. Se o lançamento não deve mais refletir (ex.:
+        `ignorar_reflexo=True` ou local sem vínculo), remove a movimentação
+        existente (vínculo por `rendimento_lancamento_id`).
 
-        Visão B (conta = patrimônio total):
-        - Aporte: crédito na conta (o valor investido permanece no patrimônio).
-        - Rendimento: crédito na conta (riqueza nova).
-        - Saque: não reflete — o resgate é conversão interna e o dinheiro já
-          está contabilizado na conta.
+        - Aporte: crédito (+valor) na conta vinculada.
+        - Rendimento: crédito (+valor) na conta vinculada.
+        - Saque: débito (-valor) na conta vinculada.
         """
         if self.contas_repository is None:
             return
         local = self._local_para_reflexo(
-            lanc.tipo, lanc.nota, lanc.valor, lanc.local_id
+            lanc.tipo,
+            lanc.nota,
+            lanc.valor,
+            lanc.local_id,
+            getattr(lanc, "ignorar_reflexo", False),
         )
         if not local:
             self.contas_repository.delete_movimentacao_reflexo(lancamento_id)
             return
+        valor_mov = -abs(float(lanc.valor)) if lanc.tipo == "saque" else float(lanc.valor)
         movimentacao = MovimentacaoMensal(
             ano=lanc.ano,
             mes=lanc.mes,
             conta_id=int(local["conta_vinculada_id"]),
-            valor=float(lanc.valor),
+            valor=valor_mov,
             nota=self._nota_reflexo(local.get("nome", ""), lanc.tipo),
             tipo=lanc.tipo,
         )

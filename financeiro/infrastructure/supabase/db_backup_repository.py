@@ -29,7 +29,7 @@ TABLES = [
     {
         "name": "categorias",
         "pk": "id",
-        "columns": ["id", "nome", "ordem", "inclui_fixas", "conta_vinculada_id", "tooltip", "ano", "is_cartao"],
+        "columns": ["id", "nome", "ordem", "inclui_fixas", "conta_vinculada_id", "tooltip", "ano", "is_cartao", "permite_multiplos"],
         "refs": {"conta_vinculada_id": "contas_correntes"},
     },
     {
@@ -90,7 +90,7 @@ TABLES = [
     {
         "name": "rendimentos_lancamentos",
         "pk": "id",
-        "columns": ["id", "ano", "mes", "local_id", "tipo", "valor", "nota", "data_alteracao"],
+        "columns": ["id", "ano", "mes", "local_id", "tipo", "valor", "nota", "ignorar_reflexo", "data_alteracao"],
         "refs": {"local_id": "rendimentos_locais"},
     },
     {
@@ -101,6 +101,28 @@ TABLES = [
             "conta_id": "contas_correntes",
             "rendimento_lancamento_id": "rendimentos_lancamentos",
         },
+    },
+    {
+        "name": "audit_logs",
+        "pk": "id",
+        "columns": [
+            "id",
+            "criado_em",
+            "origem",
+            "operacao",
+            "tabela",
+            "registro_id",
+            "ano",
+            "mes",
+            "acao",
+            "metodo_http",
+            "rota",
+            "status_http",
+            "correlation_id",
+            "resumo",
+            "dados_antes",
+            "dados_depois",
+        ],
     },
 ]
 
@@ -185,12 +207,19 @@ class SupabaseDBBackupRepository:
     def _limpar_tabelas(self, client: Client) -> None:
         for table in reversed(TABLES):
             delete_field = table.get("delete_field", "id")
-            if delete_field == "id":
-                client.table(table["name"]).delete().neq(delete_field, -1).execute()
-            elif delete_field == "ano":
-                client.table(table["name"]).delete().neq(delete_field, -1).execute()
-            else:
-                client.table(table["name"]).delete().neq(delete_field, "__controle_financeiro_nunca__").execute()
+            try:
+                if delete_field == "id":
+                    client.table(table["name"]).delete().neq(delete_field, -1).execute()
+                elif delete_field == "ano":
+                    client.table(table["name"]).delete().neq(delete_field, -1).execute()
+                else:
+                    client.table(table["name"]).delete().neq(delete_field, "__controle_financeiro_nunca__").execute()
+            except Exception:
+                # `audit_logs` é append-only sob RLS (sem policy de DELETE):
+                # preserva o histórico existente sem abortar a restauração do BD.
+                if table["name"] == "audit_logs":
+                    continue
+                raise
 
     def _insert_rows(self, client: Client, table: dict, rows: list[dict], id_maps: dict) -> int:
         if not rows:

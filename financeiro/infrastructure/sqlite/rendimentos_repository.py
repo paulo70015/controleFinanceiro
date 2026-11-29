@@ -85,7 +85,7 @@ class SQLiteRendimentosRepository:
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT id,ano,mes,local_id,tipo,valor,nota,data_alteracao FROM rendimentos_lancamentos WHERE ano=? AND mes=? AND local_id=? ORDER BY id DESC",
+                "SELECT id,ano,mes,local_id,tipo,valor,nota,ignorar_reflexo,data_alteracao FROM rendimentos_lancamentos WHERE ano=? AND mes=? AND local_id=? ORDER BY id DESC",
                 (ano, mes, local_id),
             ).fetchall()
         ]
@@ -95,7 +95,7 @@ class SQLiteRendimentosRepository:
     def get_lancamento_by_id(self, lancamento_id: int) -> Optional[dict]:
         conn = self.connection_factory()
         row = conn.execute(
-            "SELECT id,ano,mes,local_id,tipo,valor,nota FROM rendimentos_lancamentos WHERE id=?",
+            "SELECT id,ano,mes,local_id,tipo,valor,nota,ignorar_reflexo FROM rendimentos_lancamentos WHERE id=?",
             (lancamento_id,),
         ).fetchone()
         conn.close()
@@ -106,7 +106,7 @@ class SQLiteRendimentosRepository:
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT id,ano,mes,local_id,tipo,valor,nota FROM rendimentos_lancamentos WHERE ano=? AND local_id=?",
+                "SELECT id,ano,mes,local_id,tipo,valor,nota,ignorar_reflexo FROM rendimentos_lancamentos WHERE ano=? AND local_id=?",
                 (ano, local_id),
             ).fetchall()
         ]
@@ -119,7 +119,7 @@ class SQLiteRendimentosRepository:
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT id,ano,mes,local_id,tipo,valor,nota FROM rendimentos_lancamentos WHERE local_id=?",
+                "SELECT id,ano,mes,local_id,tipo,valor,nota,ignorar_reflexo FROM rendimentos_lancamentos WHERE local_id=?",
                 (local_id,),
             ).fetchall()
         ]
@@ -130,19 +130,19 @@ class SQLiteRendimentosRepository:
         conn = self.connection_factory(auto_sync=True)
         conn.execute("INSERT OR IGNORE INTO anos(ano) VALUES(?)", (lanc.ano,))
         cur = conn.execute(
-            "INSERT INTO rendimentos_lancamentos(ano,mes,local_id,tipo,valor,nota,data_alteracao) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",
-            (lanc.ano, lanc.mes, lanc.local_id, lanc.tipo, lanc.valor, lanc.nota),
+            "INSERT INTO rendimentos_lancamentos(ano,mes,local_id,tipo,valor,nota,ignorar_reflexo,data_alteracao) VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            (lanc.ano, lanc.mes, lanc.local_id, lanc.tipo, lanc.valor, lanc.nota, bool(getattr(lanc, "ignorar_reflexo", False))),
         )
         conn.commit()
         lancamento_id = cur.lastrowid
         conn.close()
         return lancamento_id
 
-    def update_lancamento(self, lancamento_id: int, tipo: str, valor: float, nota: str) -> None:
+    def update_lancamento(self, lancamento_id: int, tipo: str, valor: float, nota: str, ignorar_reflexo: bool = False) -> None:
         conn = self.connection_factory(auto_sync=True)
         conn.execute(
-            "UPDATE rendimentos_lancamentos SET tipo=?, valor=?, nota=?, data_alteracao=CURRENT_TIMESTAMP WHERE id=?",
-            (tipo, valor, nota, lancamento_id),
+            "UPDATE rendimentos_lancamentos SET tipo=?, valor=?, nota=?, ignorar_reflexo=?, data_alteracao=CURRENT_TIMESTAMP WHERE id=?",
+            (tipo, valor, nota, bool(ignorar_reflexo), lancamento_id),
         )
         conn.commit()
         conn.close()

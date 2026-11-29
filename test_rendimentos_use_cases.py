@@ -20,6 +20,7 @@ class _RendimentosRepositoryFake:
             "tipo": lancamento.tipo,
             "valor": lancamento.valor,
             "nota": lancamento.nota,
+            "ignorar_reflexo": bool(getattr(lancamento, "ignorar_reflexo", False)),
         }
         return lanc_id
 
@@ -68,10 +69,13 @@ class _RendimentosRepositoryFake:
             self._lancamentos_by_id.pop(lanc_id, None)
         self.locais.pop(local_id, None)
 
-    def update_lancamento(self, lancamento_id, tipo, valor, nota):
+    def update_lancamento(self, lancamento_id, tipo, valor, nota, ignorar_reflexo=False):
         if lancamento_id in self._lancamentos_by_id:
             self._lancamentos_by_id[lancamento_id].update({
-                "tipo": tipo, "valor": valor, "nota": nota,
+                "tipo": tipo,
+                "valor": valor,
+                "nota": nota,
+                "ignorar_reflexo": bool(ignorar_reflexo),
             })
 
 
@@ -257,9 +261,8 @@ def test_rendimento_reflete_como_credito_no_mesmo_mes():
     assert mov["nota"] == "Rendimento de CDB"
 
 
-def test_saque_nao_reflete_na_conta_vinculada():
-    """Visão B: saque/resgate é conversão interna — o dinheiro já está
-    contabilizado na conta (patrimônio total), então não gera reflexo."""
+def test_saque_reflete_como_debito_na_conta_vinculada():
+    """Saque/resgate gera débito (-valor) na conta vinculada para compensar aportes."""
     use_cases, repo, contas = _use_cases_com_reflexo()
 
     lanc_id = use_cases.lancar({
@@ -267,7 +270,57 @@ def test_saque_nao_reflete_na_conta_vinculada():
         "tipo": "saque", "valor": 2700, "nota": "",
     })
 
+    assert lanc_id in contas.movimentacoes
+    mov = contas.movimentacoes[lanc_id]
+    assert mov["valor"] == -2700
+    assert mov["mes"] == 5
+    assert mov["tipo"] == "saque"
+    assert mov["nota"] == "Saque de CDB"
+
+
+def test_lancamento_com_ignorar_reflexo_nao_reflete_na_conta():
+    use_cases, repo, contas = _use_cases_com_reflexo()
+
+    lanc_id = use_cases.lancar({
+        "ano": 2026, "mes": 5, "local_id": 1,
+        "tipo": "saque", "valor": 1200, "nota": "",
+        "ignorar_reflexo": True,
+    })
+
     assert lanc_id not in contas.movimentacoes
+    assert repo.get_lancamento_by_id(lanc_id)["ignorar_reflexo"] is True
+
+
+def test_editar_lancamento_alternando_ignorar_reflexo_cria_e_remove_movimentacao():
+    use_cases, repo, contas = _use_cases_com_reflexo()
+
+    lanc_id = use_cases.lancar({
+        "ano": 2026, "mes": 6, "local_id": 1,
+        "tipo": "saque", "valor": 500, "nota": "",
+    })
+    assert contas.movimentacoes[lanc_id]["valor"] == -500
+
+    use_cases.editar_lancamento(lanc_id, {
+        "tipo": "saque", "valor": 500, "nota": "", "ignorar_reflexo": True,
+    })
+    assert lanc_id not in contas.movimentacoes
+
+    use_cases.editar_lancamento(lanc_id, {
+        "tipo": "saque", "valor": 500, "nota": "", "ignorar_reflexo": False,
+    })
+    assert contas.movimentacoes[lanc_id]["valor"] == -500
+
+
+def test_lancar_lote_com_ignorar_reflexo_nao_reflete():
+    use_cases, repo, contas = _use_cases_com_reflexo()
+
+    use_cases.lancar_lote({
+        "ano": 2026, "local_id": 1, "mes_inicio": 10,
+        "tipo": "aporte", "valor": 300, "nota": "",
+        "ignorar_reflexo": True,
+    })
+
+    assert contas.movimentacoes == {}
 
 
 def test_local_sem_conta_vinculada_nao_reflete():
@@ -402,7 +455,7 @@ def test_trocar_conta_do_local_repropaga_reflexos():
     assert contas.movimentacoes[1]["valor"] == 100
 
 
-def test_aporte_negativo_vira_saque_e_nao_reflete():
+def test_aporte_negativo_vira_saque_e_reflete_como_debito():
     use_cases, repo, contas = _use_cases_com_reflexo()
 
     lanc_id = use_cases.lancar({
@@ -413,8 +466,8 @@ def test_aporte_negativo_vira_saque_e_nao_reflete():
     lanc = repo.lancamentos[0]
     assert lanc.tipo == "saque"
     assert lanc.valor == 750
-    # Visão B: saque não gera reflexo na conta.
-    assert lanc_id not in contas.movimentacoes
+    assert contas.movimentacoes[lanc_id]["valor"] == -750
+    assert contas.movimentacoes[lanc_id]["tipo"] == "saque"
 
 
 # ============================================================================

@@ -22,9 +22,10 @@ function toggleMesEdicaoDet(isEdit) {
   const container = document.getElementById('detMesContainer');
   const select = document.getElementById('detMesEditar');
   if (!container || !select) return;
-  container.style.display = isEdit ? 'block' : 'none';
-  select.disabled = !isEdit;
-  if (!isEdit) select.value = String(detCtx.mes || 1);
+  const mostrar = Boolean(isEdit && !detCtx.modoUnicoAtivo);
+  container.style.display = mostrar ? 'block' : 'none';
+  select.disabled = !mostrar;
+  if (!mostrar) select.value = String(detCtx.mes || 1);
 }
 
 function toggleEditUiDet(isEdit, isDep = false) {
@@ -33,6 +34,61 @@ function toggleEditUiDet(isEdit, isDep = false) {
   if (b1) b1.textContent = isEdit ? 'Alterar' : '+ Lançar';
   if (b2) b2.textContent = isEdit ? 'Alterar e fechar' : 'Salvar e fechar';
   if (!isDep) toggleMesEdicaoDet(isEdit);
+}
+
+function aplicarLayoutModoDet(modoUnico, temRegistroUnico, locked) {
+  detCtx.modoUnicoAtivo = modoUnico;
+  const detL = document.getElementById('detL');
+  const b1 = document.querySelector('button[onclick="addLanc()"]');
+  const b2 = document.querySelector('button[onclick="addLancEFechar()"]');
+  const btnDelUnico = document.getElementById('detBtnExcluirUnico');
+  const ignContainer = document.getElementById('detIgnorarContainer');
+
+  if (modoUnico) {
+    if (detL) {
+      detL.style.display = 'none';
+      detL.innerHTML = '';
+    }
+    if (b1) b1.style.display = 'none';
+    if (b2) {
+      b2.style.display = locked ? 'none' : 'inline-block';
+      b2.textContent = temRegistroUnico ? 'Alterar e fechar' : 'Salvar e fechar';
+    }
+    if (btnDelUnico) btnDelUnico.style.display = (temRegistroUnico && !locked) ? 'inline-flex' : 'none';
+    if (ignContainer) ignContainer.style.display = 'none';
+    toggleMesEdicaoDet(false);
+  } else {
+    if (detL) detL.style.display = '';
+    if (b1) b1.style.display = locked ? 'none' : 'inline-block';
+    if (b2) b2.style.display = locked ? 'none' : 'inline-block';
+    if (btnDelUnico) btnDelUnico.style.display = 'none';
+    if (ignContainer) {
+      const mostrarIgnorar = detCtx.cat !== '__rec__' && !locked && !detCtx.isCartao;
+      ignContainer.style.display = mostrarIgnorar ? 'block' : 'none';
+    }
+  }
+}
+
+async function excluirLancamentoUnicoDet() {
+  if (typeof isAnoBloqueado !== 'undefined' && isAnoBloqueado) {
+    return alert('Este ano está travado. Desbloqueie primeiro para alterar.');
+  }
+  if (!editandoId) return;
+  if (!_guardDet.iniciar('#detBtnExcluirUnico', 'Excluindo...')) return;
+  try {
+    if (typeof hideUndoCsvButton === 'function') hideUndoCsvButton();
+    await fetch('/api/despesa/' + editandoId, { method: 'DELETE' });
+    detDeleteQueue = [];
+    detUndoManager.clear();
+    editandoId = null;
+    editandoTipo = null;
+    detOriginalData = null;
+    toggleEditUiDet(false, false);
+    fecharModal('ovDet');
+    await debouncedLoad();
+  } finally {
+    _guardDet.finalizar();
+  }
 }
 
 window.editarDet = function(id, tipo, valor, nota, ignorar = false, notaOriginal = '') {
@@ -97,12 +153,16 @@ async function executarLancamentoDet() {
       detUndoManager.push({ type: 'edit', url, oldBody: {descricao: detOriginalData.descricao || 'Receita', valor: detOriginalData.valor || 0, nota: detOriginalData.nota || '', mes: detCtx.mes} });
     }
   } else {
-    const ign = document.getElementById('detIgnorar') ? document.getElementById('detIgnorar').checked : false;
+    const ignEl = document.getElementById('detIgnorar');
+    const ign = detCtx.modoUnicoAtivo
+      ? Boolean(editandoId && detOriginalData && detOriginalData.ignorar_total)
+      : (ignEl ? ignEl.checked : false);
     const isEdit = editandoId && editandoTipo === 'despesa';
+    const mesFinal = detCtx.modoUnicoAtivo ? detCtx.mes : mesDestino;
     const url = isEdit ? '/api/despesa/' + editandoId : '/api/despesa';
     const method = isEdit ? 'PUT' : 'POST';
     const body = isEdit
-        ? {valor: v||0, nota: n, ignorar_total: ign, mes: mesDestino}
+        ? {valor: v||0, nota: n, ignorar_total: ign, mes: mesFinal}
         : {ano, mes: detCtx.mes, categoria: detCtx.cat, valor: v||0, nota: n, ignorar_total: ign};
         
     await fetch(url, { method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
@@ -170,6 +230,7 @@ async function carregarDetLocal() {
   } else {
     const r = await fetch(`/api/despesas_detalhe/${ano}/${mes}/${encodeURIComponent(cat)}?_=${Date.now()}`);
     const rows = await r.json();
+    if (detCtx.cat !== cat || detCtx.mes !== mes) return;
     const visiveis = rows.filter(r => !idsRemovidos.includes(r.id));
     
     let htmlFixas = '';
@@ -214,6 +275,42 @@ async function carregarDetLocal() {
     document.getElementById('detT').innerHTML = tituloFormatado;
     setDetTotal(total, false);
 
+    // Modo valor único: categorias sem `is_cartao`/`permite_multiplos` abrem
+    // diretamente em edição do registro único (fallback para lista se houver
+    // >1 lançamento legado ou fixas para nunca ocultar histórico).
+    const modoUnico = detCtx.permiteMultiplos === false && !htmlFixas && visiveis.length <= 1;
+    if (modoUnico) {
+      const aV = document.getElementById('aV');
+      const aN = document.getElementById('aN');
+      const detIgn = document.getElementById('detIgnorar');
+      if (visiveis.length === 1) {
+        const r = visiveis[0];
+        editandoId = r.id;
+        editandoTipo = 'despesa';
+        detOriginalData = {
+          valor: r.valor,
+          nota: r.nota || '',
+          ignorar_total: !!(r.ignorar_total === 1 || r.ignorar_total === true),
+          descricao: r.nota || ''
+        };
+        if (aV) aV.value = fmtNum(r.valor);
+        if (aN) aN.value = r.nota || '';
+        if (detIgn) detIgn.checked = detOriginalData.ignorar_total;
+        aplicarLayoutModoDet(true, true, locked);
+      } else {
+        editandoId = null;
+        editandoTipo = null;
+        detOriginalData = null;
+        if (aV) aV.value = '';
+        if (aN) aN.value = '';
+        if (detIgn) detIgn.checked = false;
+        aplicarLayoutModoDet(true, false, locked);
+      }
+      return;
+    }
+
+    aplicarLayoutModoDet(false, false, locked);
+
     if (!visiveis.length && !htmlFixas) { el.innerHTML = '<p class="empty-state">Nenhum lançamento.</p>'; return; }
     const htmlDesp = visiveis.map(r => {
       const ehCartao = r.ignorar_total === 1 || r.ignorar_total === true;
@@ -226,6 +323,16 @@ async function carregarDetLocal() {
     }).join('');
     
     el.innerHTML = htmlDesp + htmlFixas; // Adiciona as fixas no final da lista
+
+    // Cartão com apenas 1 lançamento: abre diretamente em modo de edição com foco no valor
+    if (detCtx.isCartao && detCtx.autoEditInicial && !locked && visiveis.length === 1) {
+      detCtx.autoEditInicial = false;
+      const r = visiveis[0];
+      const ehCartao = r.ignorar_total === 1 || r.ignorar_total === true;
+      window.editarDet(r.id, 'despesa', r.valor, r.nota || '', ehCartao);
+    } else if (detCtx.autoEditInicial) {
+      detCtx.autoEditInicial = false;
+    }
   }
 }
 
@@ -261,6 +368,9 @@ async function fecharEefetivarDet() {
   }
   editandoId = null;
   editandoTipo = null;
+  detOriginalData = null;
+  const btnDelUnico = document.getElementById('detBtnExcluirUnico');
+  if (btnDelUnico) btnDelUnico.style.display = 'none';
   toggleEditUiDet(false, false);
   fecharModal('ovDet');
 }

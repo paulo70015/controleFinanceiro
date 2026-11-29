@@ -438,7 +438,7 @@ class TestSupabaseTablesStructure:
             "fixas_excecoes", "fixas_aplicadas_manual",
             "pagamento_status", "rendimentos_realizados",
             "metas", "depositos_conta", "movimentacoes_mensais",
-            "rendimentos_locais", "rendimentos_lancamentos",
+            "rendimentos_locais", "rendimentos_lancamentos", "audit_logs",
         ]
         for nome in esperadas:
             assert nome in tables, f"Tabela '{nome}' ausente no backup Supabase!"

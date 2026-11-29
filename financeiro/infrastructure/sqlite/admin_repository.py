@@ -25,9 +25,10 @@ class SQLiteAdminRepository:
         cats = conn.execute("SELECT * FROM categorias WHERE ano=?", (ano_origem,)).fetchall()
         for c in cats:
             is_cartao = c["is_cartao"] if "is_cartao" in c.keys() else 0
+            permite_multiplos = c["permite_multiplos"] if "permite_multiplos" in c.keys() else (1 if is_cartao else 0)
             cur = conn.execute(
-                "INSERT INTO categorias(nome,ordem,inclui_fixas,conta_vinculada_id,tooltip,ano,is_cartao) VALUES(?,?,?,?,?,?,?)",
-                (c["nome"], c["ordem"], c["inclui_fixas"], c["conta_vinculada_id"], c["tooltip"], ano_destino, is_cartao),
+                "INSERT INTO categorias(nome,ordem,inclui_fixas,conta_vinculada_id,tooltip,ano,is_cartao,permite_multiplos) VALUES(?,?,?,?,?,?,?,?)",
+                (c["nome"], c["ordem"], c["inclui_fixas"], c["conta_vinculada_id"], c["tooltip"], ano_destino, is_cartao, permite_multiplos),
             )
             cat_map[c["id"]] = cur.lastrowid
 
@@ -80,16 +81,17 @@ class SQLiteAdminRepository:
             rend_locais_map[rl["id"]] = cur.lastrowid
 
         rend_lanc = conn.execute(
-            "SELECT mes,local_id,tipo,valor,nota FROM rendimentos_lancamentos WHERE ano=?",
+            "SELECT mes,local_id,tipo,valor,nota,ignorar_reflexo FROM rendimentos_lancamentos WHERE ano=?",
             (ano_origem,),
         ).fetchall()
         for rl in rend_lanc:
             novo_local_id = rend_locais_map.get(rl["local_id"])
             if not novo_local_id:
                 continue
+            ignorar_reflexo = rl["ignorar_reflexo"] if "ignorar_reflexo" in rl.keys() else 0
             conn.execute(
-                "INSERT INTO rendimentos_lancamentos(ano,mes,local_id,tipo,valor,nota) VALUES(?,?,?,?,?,?)",
-                (ano_destino, rl["mes"], novo_local_id, rl["tipo"], rl["valor"], rl["nota"]),
+                "INSERT INTO rendimentos_lancamentos(ano,mes,local_id,tipo,valor,nota,ignorar_reflexo) VALUES(?,?,?,?,?,?,?)",
+                (ano_destino, rl["mes"], novo_local_id, rl["tipo"], rl["valor"], rl["nota"], ignorar_reflexo),
             )
         conn.commit()
         conn.close()

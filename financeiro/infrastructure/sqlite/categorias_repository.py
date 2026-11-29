@@ -15,8 +15,9 @@ class SQLiteCategoriasRepository:
             ).fetchone()[0]
             or 0
         )
+        permite_multiplos = 1 if (categoria.permite_multiplos or categoria.is_cartao) else 0
         conn.execute(
-            "INSERT INTO categorias(nome,ordem,inclui_fixas,conta_vinculada_id,ano,is_cartao,tooltip) VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO categorias(nome,ordem,inclui_fixas,conta_vinculada_id,ano,is_cartao,permite_multiplos,tooltip) VALUES(?,?,?,?,?,?,?,?)",
             (
                 categoria.nome,
                 ultima_ordem + 1,
@@ -24,6 +25,7 @@ class SQLiteCategoriasRepository:
                 categoria.conta_vinculada_id,
                 categoria.ano,
                 categoria.is_cartao,
+                permite_multiplos,
                 categoria.tooltip,
             ),
         )
@@ -59,6 +61,17 @@ class SQLiteCategoriasRepository:
             conn.execute(
                 "UPDATE categorias SET is_cartao=? WHERE id=?",
                 (1 if payload["is_cartao"] else 0, categoria_id),
+            )
+        if "permite_multiplos" in payload:
+            permite = 1 if (payload["permite_multiplos"] or payload.get("is_cartao")) else 0
+            conn.execute(
+                "UPDATE categorias SET permite_multiplos=? WHERE id=?",
+                (permite, categoria_id),
+            )
+        elif payload.get("is_cartao"):
+            conn.execute(
+                "UPDATE categorias SET permite_multiplos=1 WHERE id=?",
+                (categoria_id,),
             )
         if "tooltip" in payload:
             conn.execute(
@@ -156,6 +169,18 @@ class SQLiteCategoriasRepository:
         ).fetchone()
         conn.close()
         return row["conta_vinculada_id"] if row and row["conta_vinculada_id"] else None
+
+    def permite_multiplos_lancamentos(self, categoria: str, ano: int) -> bool:
+        """Retorna True se a categoria aceita múltiplos lançamentos por mês (Cartão ou flag)."""
+        conn = self.connection_factory()
+        row = conn.execute(
+            "SELECT is_cartao, permite_multiplos FROM categorias WHERE nome=? AND ano=?",
+            (categoria, ano),
+        ).fetchone()
+        conn.close()
+        if not row:
+            return True
+        return bool(row["is_cartao"] or row["permite_multiplos"])
 
     def conta_existe(self, conta_id) -> bool:
         """True se a conta corrente existe (validação de conta_vinculada_id — BUG-12)."""

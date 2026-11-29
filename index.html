@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>Controle Financeiro {{ versao }}</title>
+<link rel="icon" type="image/x-icon" href="/static/icons/app.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -87,6 +88,7 @@
 <script src="/static/js/modules/lancamentos.js?v={{ versao }}"></script>
 <script src="/static/js/modules/magic-square.js?v={{ versao }}"></script>
 <script src="/static/js/modules/busca.js?v={{ versao }}"></script>
+<script src="/static/js/modules/logs-auditoria.js?v={{ versao }}"></script>
 <script>window.CF_BOOT = { ano: {{ ano|tojson }}, meses: {{ meses|tojson }}, meses_abrev: {{ meses_abrev|tojson }}, anos: {{ anos|tojson }}, db_mode: {{ db_mode|tojson }} };</script>
 <script src="/static/js/app-main.js?v={{ versao }}"></script>
 </body>

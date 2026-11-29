@@ -58,6 +58,7 @@ def test_sqlite_repositories():
             get_home_repository,
             get_csv_repository,
             get_db_backup_repository,
+            get_auditoria_repository,
             get_db_mode
         )
         
@@ -76,6 +77,7 @@ def test_sqlite_repositories():
             ("Home", get_home_repository),
             ("CSV", get_csv_repository),
             ("DB Backup", get_db_backup_repository),
+            ("Auditoria", get_auditoria_repository),
         ]
         
         print("Testando criação de repositórios:")

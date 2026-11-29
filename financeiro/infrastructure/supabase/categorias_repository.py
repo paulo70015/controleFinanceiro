@@ -32,13 +32,16 @@ class SupabaseCategoriasRepository:
         # Inserir categoria
         # Converter boolean para INTEGER (0/1)
         inclui_fixas_int = 1 if categoria.inclui_fixas else 0
+        is_cartao_int = 1 if categoria.is_cartao else 0
+        permite_multiplos_int = 1 if (categoria.permite_multiplos or is_cartao_int) else 0
         client.table("categorias").insert({
             "nome": categoria.nome,
             "ordem": ultima_ordem + 1,
             "inclui_fixas": inclui_fixas_int,
             "conta_vinculada_id": categoria.conta_vinculada_id,
             "ano": categoria.ano,
-            "is_cartao": 1 if categoria.is_cartao else 0,
+            "is_cartao": is_cartao_int,
+            "permite_multiplos": permite_multiplos_int,
             "tooltip": categoria.tooltip
         }).execute()
 
@@ -88,6 +91,12 @@ class SupabaseCategoriasRepository:
         # Atualizar is_cartao
         if "is_cartao" in payload:
             updates["is_cartao"] = 1 if payload["is_cartao"] else 0
+
+        # Atualizar permite_multiplos
+        if "permite_multiplos" in payload:
+            updates["permite_multiplos"] = 1 if (payload["permite_multiplos"] or payload.get("is_cartao")) else 0
+        elif payload.get("is_cartao"):
+            updates["permite_multiplos"] = 1
         
         # Atualizar tooltip
         if "tooltip" in payload:
@@ -244,6 +253,19 @@ class SupabaseCategoriasRepository:
         
         conta_id = response.data[0].get("conta_vinculada_id")
         return conta_id if conta_id else None
+
+    def permite_multiplos_lancamentos(self, categoria: str, ano: int) -> bool:
+        """Retorna True se a categoria aceita múltiplos lançamentos por mês (Cartão ou flag)."""
+        client: Client = self.client_factory()
+        response = client.table("categorias") \
+            .select("is_cartao, permite_multiplos") \
+            .eq("nome", categoria) \
+            .eq("ano", ano) \
+            .execute()
+        if not response.data:
+            return True
+        row = response.data[0]
+        return bool(row.get("is_cartao") or row.get("permite_multiplos"))
 
     def conta_existe(self, conta_id) -> bool:
         """True se a conta corrente existe (validação de conta_vinculada_id — BUG-12)."""

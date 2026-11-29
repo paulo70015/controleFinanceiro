@@ -1,11 +1,27 @@
 from financeiro.domain.despesas.entities import Despesa, DespesaLote
 from financeiro.domain.validacao import parse_valor_finito
+from financeiro.infrastructure.fixas_utils import eh_soma_fixas
 
 
 class DespesasUseCases:
     def __init__(self, repository, categorias_repository):
         self.repository = repository
         self.categorias_repository = categorias_repository
+
+    def _categoria_permite_multiplos(self, categoria: str, ano: int) -> bool:
+        fn = getattr(self.categorias_repository, "permite_multiplos_lancamentos", None)
+        if not callable(fn):
+            return True
+        return bool(fn(categoria, ano))
+
+    def _buscar_despesa_manual_existente(self, ano: int, mes: int, categoria: str) -> dict | None:
+        get_detalhe = getattr(self.repository, "get_despesas_detalhe", None)
+        if not callable(get_detalhe):
+            return None
+        for row in get_detalhe(ano=ano, mes=mes, categoria=categoria):
+            if not eh_soma_fixas(row.get("nota")):
+                return row
+        return None
 
     def lancar(self, payload: dict) -> int:
         # NOTA: ausência de "valor" é tratada como 0 por design. O frontend
@@ -18,10 +34,34 @@ class DespesasUseCases:
             nota=payload.get("nota", ""),
             ignorar_total=bool(payload.get("ignorar_total", False)),
         )
-        
+
+        # Regra de valor único: categorias sem `is_cartao`/`permite_multiplos`
+        # aceitam apenas um lançamento manual por mês (upsert).
+        if not self._categoria_permite_multiplos(despesa.categoria, despesa.ano):
+            existente = self._buscar_despesa_manual_existente(
+                despesa.ano, despesa.mes, despesa.categoria
+            )
+            if existente is not None:
+                conta_id = None
+                if not despesa.ignorar_total and despesa.valor > 0:
+                    conta_id = self.categorias_repository.get_conta_vinculada(
+                        despesa.categoria, despesa.ano
+                    )
+                self.repository.update_despesa_com_deposito(
+                    despesa_id=existente["id"],
+                    valor=despesa.valor,
+                    nota=despesa.nota,
+                    ignorar_total=despesa.ignorar_total,
+                    conta_id=conta_id,
+                    ano=despesa.ano,
+                    mes=despesa.mes,
+                    categoria=despesa.categoria,
+                )
+                return existente["id"]
+
         # Inserir despesa (repositório retorna ID)
         despesa_id = self.repository.add_despesa(despesa)
-        
+
         # Aplicar regra de negócio de movimentação
         if not despesa.ignorar_total and despesa.valor > 0:
             # Buscar conta vinculada
@@ -53,6 +93,7 @@ class DespesasUseCases:
             ignorar_total=bool(payload.get("ignorar_total", False)),
         )
         meses = payload.get("meses", list(range(1, 13)))
+        permite_multiplos = self._categoria_permite_multiplos(lote.categoria, lote.ano)
         
         # Buscar conta vinculada uma única vez (otimização)
         conta_id = None
@@ -62,13 +103,32 @@ class DespesasUseCases:
                 lote.ano
             )
         
-        # Preparar dados para lote
+        # Preparar dados para lote (e upsert nos meses já preenchidos quando valor único)
         despesas_data = []
         depositos_data = []
+        ids_por_posicao: list[int | None] = [None] * len(meses)
+        posicoes_insert: list[int] = []
         
         for i, mes in enumerate(meses):
             valor = round(lote.valor_base + (lote.acrescimo * i), 2)
-            
+            if not permite_multiplos:
+                existente = self._buscar_despesa_manual_existente(lote.ano, mes, lote.categoria)
+                if existente is not None:
+                    self.repository.update_despesa_com_deposito(
+                        despesa_id=existente["id"],
+                        valor=valor,
+                        nota=lote.nota,
+                        ignorar_total=lote.ignorar_total,
+                        conta_id=conta_id if valor > 0 else None,
+                        ano=lote.ano,
+                        mes=mes,
+                        categoria=lote.categoria,
+                    )
+                    ids_por_posicao[i] = existente["id"]
+                    continue
+
+            insert_idx = len(despesas_data)
+            posicoes_insert.append(i)
             despesas_data.append({
                 'ano': lote.ano,
                 'mes': mes,
@@ -86,16 +146,16 @@ class DespesasUseCases:
                     'conta_id': conta_id,
                     'valor': -valor,  # Débito
                     'nota': lote.nota or lote.categoria,
-                    # Índice da despesa correspondente no lote: como depósitos
-                    # são criados condicionalmente (valor > 0), o vínculo
-                    # posicional (depositos_data[i] ↔ despesa_ids[i]) ficaria
-                    # errado quando algum mês do lote tem valor <= 0.
-                    'despesa_index': i,
+                    # Índice da despesa correspondente no lote de inserção (BUG-2).
+                    'despesa_index': insert_idx,
                 })
         
-        # Delegar ao repositório (transação atômica)
-        ids = self.repository.add_despesa_lote_com_depositos(despesas_data, depositos_data)
-        return ids
+        # Delegar inserções novas ao repositório (transação atômica)
+        if despesas_data:
+            inserted_ids = self.repository.add_despesa_lote_com_depositos(despesas_data, depositos_data)
+            for pos, new_id in zip(posicoes_insert, inserted_ids):
+                ids_por_posicao[pos] = new_id
+        return [d_id for d_id in ids_por_posicao if d_id is not None]
 
     def excluir(self, despesa_id: int) -> None:
         self.repository.delete_despesa(despesa_id)

@@ -8,6 +8,12 @@ recria as tabelas filhas com as constraints.
 
 import logging
 
+from financeiro.domain.auditoria.entities import (
+    AUDIT_TRIGGERS_VERSION,
+    CONFIG_CHAVES_INTERNAS,
+    TABELAS_AUDITADAS,
+)
+
 
 def init_db(connection_factory):
     """
@@ -52,11 +58,21 @@ def init_db(connection_factory):
     # 5d. Coluna rendimento_lancamento_id em movimentacoes_mensais (idempotente).
     _migrate_movimentacoes_rendimento_lancamento(cur)
 
+    # 5d-2. Coluna ignorar_reflexo em rendimentos_lancamentos (idempotente).
+    _migrate_rendimentos_ignorar_reflexo(cur)
+
+    # 5d-3. Coluna permite_multiplos em categorias (idempotente).
+    _migrate_categorias_permite_multiplos(cur)
+
     # 5e. Índices para consultas frequentes (idempotente).
     _migrate_indexes(cur)
 
     # 6. Atualizar schema_version para a versão corrente (1 = schema unificado)
     _update_schema_version(cur, 1)
+
+    # 7. Garantir triggers de auditoria em todas as tabelas (sempre ao final,
+    #    após todas as migrações e recriações de tabelas)
+    _ensure_audit_triggers(cur)
 
     conn.commit()
     conn.close()
@@ -89,6 +105,7 @@ def _create_schema(cur):
         tooltip TEXT,
         ano INTEGER NOT NULL,
         is_cartao INTEGER DEFAULT 0,
+        permite_multiplos INTEGER DEFAULT 0,
         FOREIGN KEY(ano) REFERENCES anos(ano) ON DELETE CASCADE,
         FOREIGN KEY(conta_vinculada_id) REFERENCES contas_correntes(id) ON DELETE SET NULL)"""
     )
@@ -243,6 +260,7 @@ def _create_schema(cur):
         tipo TEXT NOT NULL,
         valor REAL NOT NULL DEFAULT 0,
         nota TEXT DEFAULT '',
+        ignorar_reflexo BOOLEAN DEFAULT 0,
         data_alteracao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY(ano) REFERENCES anos(ano) ON DELETE CASCADE,
         FOREIGN KEY(local_id) REFERENCES rendimentos_locais(id) ON DELETE CASCADE)"""
@@ -257,6 +275,35 @@ def _create_schema(cur):
         fixa_id INTEGER NOT NULL,
         UNIQUE(ano, mes, fixa_id),
         FOREIGN KEY(ano) REFERENCES anos(ano) ON DELETE CASCADE)"""
+    )
+
+    # --- audit_logs (SEM FK para anos: excluir um ano preserva o histórico) ---
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS audit_logs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        origem TEXT NOT NULL DEFAULT 'http',
+        operacao TEXT NOT NULL,
+        tabela TEXT NOT NULL DEFAULT '',
+        registro_id TEXT DEFAULT NULL,
+        ano INTEGER DEFAULT NULL,
+        mes INTEGER DEFAULT NULL,
+        acao TEXT NOT NULL DEFAULT '',
+        metodo_http TEXT DEFAULT NULL,
+        rota TEXT DEFAULT NULL,
+        status_http INTEGER DEFAULT NULL,
+        correlation_id TEXT DEFAULT NULL,
+        resumo TEXT DEFAULT '',
+        dados_antes TEXT DEFAULT NULL,
+        dados_depois TEXT DEFAULT NULL)"""
+    )
+
+    # --- audit_contexto (1 linha: propaga correlation_id/acao do Flask p/ triggers SQLite) ---
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS audit_contexto(
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        correlation_id TEXT DEFAULT NULL,
+        acao TEXT DEFAULT '')"""
     )
 
 
@@ -322,8 +369,10 @@ def _upgrade_to_anos(cur):
         tooltip TEXT,
         ano INTEGER NOT NULL,
         is_cartao INTEGER DEFAULT 0,
+        permite_multiplos INTEGER DEFAULT 0,
         FOREIGN KEY(ano) REFERENCES anos(ano) ON DELETE CASCADE,
         FOREIGN KEY(conta_vinculada_id) REFERENCES contas_correntes(id) ON DELETE SET NULL)""",
+        columns=["id", "nome", "ordem", "inclui_fixas", "conta_vinculada_id", "tooltip", "ano", "is_cartao"],
     )
 
     _recreate_with_fk(
@@ -479,9 +528,11 @@ def _upgrade_to_anos(cur):
         tipo TEXT NOT NULL,
         valor REAL NOT NULL DEFAULT 0,
         nota TEXT DEFAULT '',
+        ignorar_reflexo BOOLEAN DEFAULT 0,
         data_alteracao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY(ano) REFERENCES anos(ano) ON DELETE CASCADE,
         FOREIGN KEY(local_id) REFERENCES rendimentos_locais(id) ON DELETE CASCADE)""",
+        columns=["id", "ano", "mes", "local_id", "tipo", "valor", "nota", "data_alteracao"],
     )
 
 
@@ -623,6 +674,31 @@ def _migrate_movimentacoes_rendimento_lancamento(cur):
         pass  # Coluna já existe — ignorar
 
 
+def _migrate_rendimentos_ignorar_reflexo(cur):
+    """Adiciona `ignorar_reflexo` em rendimentos_lancamentos se ausente."""
+    cols = [row[1] for row in cur.execute("PRAGMA table_info('rendimentos_lancamentos')").fetchall()]
+    if "ignorar_reflexo" in cols:
+        return
+    cur.execute(
+        "ALTER TABLE rendimentos_lancamentos ADD COLUMN ignorar_reflexo BOOLEAN DEFAULT 0"
+    )
+    logging.info("Coluna 'ignorar_reflexo' adicionada em rendimentos_lancamentos.")
+
+
+def _migrate_categorias_permite_multiplos(cur):
+    """Adiciona `permite_multiplos` em categorias se ausente e inicializa Cartão/Outros."""
+    cols = [row[1] for row in cur.execute("PRAGMA table_info('categorias')").fetchall()]
+    if "permite_multiplos" in cols:
+        return
+    cur.execute(
+        "ALTER TABLE categorias ADD COLUMN permite_multiplos INTEGER DEFAULT 0"
+    )
+    cur.execute(
+        "UPDATE categorias SET permite_multiplos = 1 WHERE is_cartao = 1 OR LOWER(TRIM(nome)) = 'outros'"
+    )
+    logging.info("Coluna 'permite_multiplos' adicionada em categorias.")
+
+
 def _migrate_indexes(cur):
     """
     Cria índices para as consultas mais frequentes (hot path do dashboard,
@@ -660,7 +736,111 @@ def _migrate_indexes(cur):
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_metas_anos ON metas(ano_criacao, ano_meta)"
     )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_audit_logs_criado_em ON audit_logs(criado_em)"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_audit_logs_tabela_op ON audit_logs(tabela, operacao)"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_audit_logs_ano_mes ON audit_logs(ano, mes)"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS idx_audit_logs_correlation ON audit_logs(correlation_id)"
+    )
     logging.info("Índices de consulta garantidos (idempotente).")
+
+
+# ---------------------------------------------------------------------------
+# Triggers de Auditoria (geração DRY a partir de TABELAS_AUDITADAS)
+# ---------------------------------------------------------------------------
+
+def _json_object_sql(prefixo: str, colunas: tuple[str, ...]) -> str:
+    pares = ", ".join(f"'{col}', {prefixo}.{col}" for col in colunas)
+    return f"json_object({pares})"
+
+
+def _ensure_audit_triggers(cur) -> None:
+    """Cria/atualiza triggers AFTER INSERT/UPDATE/DELETE para todas as tabelas
+    em `TABELAS_AUDITADAS` usando SQLite padrão (sem UDFs Python).
+    """
+    row_ver = cur.execute(
+        "SELECT valor FROM config WHERE chave='audit_triggers_version'"
+    ).fetchone()
+    versao_atual = row_ver[0] if row_ver else None
+
+    existentes = {
+        r[0]
+        for r in cur.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_audit_%'"
+        ).fetchall()
+    }
+    esperados = {
+        f"trg_audit_{tabela}_{op.lower()}"
+        for tabela, _, _, _, _ in TABELAS_AUDITADAS
+        for op in ("INSERT", "UPDATE", "DELETE")
+    }
+
+    if versao_atual == AUDIT_TRIGGERS_VERSION and esperados.issubset(existentes):
+        return
+
+    # Remove triggers obsoletos/antigos antes de recriar
+    for nome_trg in existentes:
+        cur.execute(f"DROP TRIGGER IF EXISTS {nome_trg}")
+
+    chaves_internas_sql = ", ".join(f"'{k}'" for k in CONFIG_CHAVES_INTERNAS)
+    corr_expr = "(SELECT correlation_id FROM audit_contexto WHERE id = 1)"
+
+    for tabela, pk_col, ano_col, mes_col, colunas in TABELAS_AUDITADAS:
+        json_new = _json_object_sql("NEW", colunas)
+        json_old = _json_object_sql("OLD", colunas)
+
+        for op in ("INSERT", "UPDATE", "DELETE"):
+            trg_name = f"trg_audit_{tabela}_{op.lower()}"
+            ref = "OLD" if op == "DELETE" else "NEW"
+            reg_id_expr = f"CAST({ref}.{pk_col} AS TEXT)"
+            ano_expr = f"{ref}.{ano_col}" if ano_col else "NULL"
+            mes_expr = f"{ref}.{mes_col}" if mes_col else "NULL"
+            antes_expr = "NULL" if op == "INSERT" else json_old
+            depois_expr = "NULL" if op == "DELETE" else json_new
+            acao_fallback = f"'trigger.{tabela}.{op}'"
+            acao_expr = f"COALESCE(NULLIF((SELECT acao FROM audit_contexto WHERE id = 1), ''), {acao_fallback})"
+            resumo_expr = f"'{op} em {tabela} #' || COALESCE(CAST({ref}.{pk_col} AS TEXT), '')"
+
+            condicoes = []
+            if tabela == "config":
+                condicoes.append(f"{ref}.chave NOT IN ({chaves_internas_sql})")
+            if op == "UPDATE":
+                condicoes.append(f"{json_old} != {json_new}")
+            when_clause = f"WHEN {' AND '.join(condicoes)}" if condicoes else ""
+
+            cur.execute(
+                f"""CREATE TRIGGER {trg_name}
+                AFTER {op} ON {tabela}
+                FOR EACH ROW
+                {when_clause}
+                BEGIN
+                    INSERT INTO audit_logs(
+                        origem, operacao, tabela, registro_id, ano, mes,
+                        acao, correlation_id, resumo, dados_antes, dados_depois
+                    ) VALUES (
+                        'trigger', '{op}', '{tabela}', {reg_id_expr}, {ano_expr}, {mes_expr},
+                        {acao_expr}, {corr_expr}, {resumo_expr}, {antes_expr}, {depois_expr}
+                    );
+                END;"""
+            )
+
+    cur.execute(
+        """INSERT INTO config (chave, valor)
+        VALUES ('audit_triggers_version', ?)
+        ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor""",
+        (AUDIT_TRIGGERS_VERSION,),
+    )
+    logging.info(
+        "Triggers de auditoria SQLite garantidos (%d triggers, v%s).",
+        len(esperados),
+        AUDIT_TRIGGERS_VERSION,
+    )
 
 
 # ---------------------------------------------------------------------------

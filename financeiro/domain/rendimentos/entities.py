@@ -17,3 +17,4 @@ class RendimentoLancamento:
     tipo: str
     valor: float
     nota: str = ""
+    ignorar_reflexo: bool = False

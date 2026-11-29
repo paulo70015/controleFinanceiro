@@ -86,12 +86,13 @@ class SQLiteDBBackupRepository:
                 shutil.copy2(self.bak_path, self.db_path)
             return ({"erro": f"Falha ao substituir banco: {str(e)}"}, 500)
 
-        # Fecha todas as conexões abertas antes de retornar
+        # Garante que bancos restaurados (inclusive backups antigos) recebam
+        # migrações pendentes, como a tabela `audit_logs` e seus triggers.
         try:
-            conn = self.connection_factory()
-            conn.close()
-        except Exception:
-            pass
+            from financeiro.infrastructure.sqlite.schema import init_db
+            init_db(self.connection_factory)
+        except Exception as e:
+            logging.warning("Aviso ao validar schema após importar banco: %s", e)
 
         logging.info("Banco SQLite importado com sucesso. Backup anterior em %s", self.bak_path)
         return ({"ok": True, "importados": {"banco": "substituido"}, "bak_disponivel": os.path.exists(self.bak_path)}, 200)

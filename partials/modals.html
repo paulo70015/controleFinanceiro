@@ -67,10 +67,16 @@
       <span><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-pin"></use></svg> Somar total das Despesas Fixas nesta linha</span>
     </label>
   </div>
-  <div class="fr" style="margin-top:6px;margin-bottom:12px">
+  <div class="fr" style="margin-top:6px;margin-bottom:6px">
     <label class="check-label">
       <input type="checkbox" id="cCartao">
       <span>Cartão de Crédito</span>
+    </label>
+  </div>
+  <div class="fr" style="margin-bottom:12px">
+    <label class="check-label">
+      <input type="checkbox" id="cMultiplos">
+      <span>Permitir múltiplos lançamentos no mês</span>
     </label>
   </div>
   <div class="fr">
@@ -98,10 +104,16 @@
       <span><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-pin"></use></svg> Incluir despesas fixas nesta categoria</span>
     </label>
   </div>
-  <div class="fr" style="margin-bottom:12px">
+  <div class="fr" style="margin-bottom:6px">
     <label class="check-label">
       <input type="checkbox" id="renCartao">
       <span>Cartão de Crédito</span>
+    </label>
+  </div>
+  <div class="fr" style="margin-bottom:12px">
+    <label class="check-label">
+      <input type="checkbox" id="renMultiplos">
+      <span>Permitir múltiplos lançamentos no mês</span>
     </label>
   </div>
   <div class="fr">
@@ -162,6 +174,7 @@
     </label>
   </div>
   <div class="mb" style="margin-top:8px">
+      <button class="btn br" id="detBtnExcluirUnico" style="display:none;margin-right:auto" onclick="excluirLancamentoUnicoDet()" title="Excluir lançamento"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-trash-2"></use></svg> Excluir</button>
       <button class="btn" id="detBtnUndo" style="display:none;background:var(--warning);color:#fff" onclick="desfazerDet()"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-undo-2"></use></svg> Desfazer</button>
       <button class="btn" onclick="fecharEefetivarDet()">Fechar</button>
       <button class="btn ba" onclick="addLancEFechar()">Salvar e Fechar</button>
@@ -195,9 +208,67 @@
       Restaura as larguras padrão baseadas no conteúdo
     </small>
   </div>
+  <div class="fr" style="margin-top: 15px;">
+    <button type="button" class="btn ba" onclick="abrirModalLogs()" style="width: 100%;">
+      <svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-file-text"></use></svg> Logs de Auditoria
+    </button>
+    <small style="color: var(--text-muted); font-size: 11px; display: block; margin-top: 4px;">
+      Histórico completo de alterações, ações e leituras do sistema
+    </small>
+  </div>
   <div class="mb">
     <button class="btn" onclick="fecharModal('ovCfgApp')">Cancelar</button>
     <button class="btn ba" onclick="salvarCfgApp()">Salvar</button>
+  </div>
+</div></div>
+
+<div class="ov" id="ovLogs"><div class="mo mo-logs">
+  <div class="drawer-header">
+    <h3 style="margin:0"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-file-text"></use></svg> Logs de Auditoria</h3>
+    <button type="button" class="drawer-close" onclick="fecharModal('ovLogs')" title="Fechar"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-x"></use></svg></button>
+  </div>
+  <div class="drawer-body logs-drawer-body">
+    <div class="logs-filtros" id="logsFiltros">
+      <div class="logs-filtros-grid">
+        <select id="logFiltroAno" aria-label="Filtrar por ano">
+          <option value="">Todos os anos</option>
+        </select>
+        <select id="logFiltroMes" aria-label="Filtrar por mês">
+          <option value="">Todos os meses</option>
+        </select>
+        <select id="logFiltroOp" aria-label="Filtrar por operação">
+          <option value="">Todas operações</option>
+          <option value="INSERT">INSERT</option>
+          <option value="UPDATE">UPDATE</option>
+          <option value="DELETE">DELETE</option>
+          <option value="ACAO">AÇÃO</option>
+          <option value="LEITURA">LEITURA</option>
+        </select>
+        <select id="logFiltroTabela" aria-label="Filtrar por tabela">
+          <option value="">Todas as tabelas</option>
+        </select>
+        <select id="logFiltroOrigem" aria-label="Filtrar por origem">
+          <option value="">Todas origens</option>
+          <option value="trigger">Banco (Trigger)</option>
+          <option value="http">HTTP (Ação/Leitura)</option>
+          <option value="sistema">Sistema</option>
+        </select>
+        <input type="text" id="logFiltroBusca" placeholder="Buscar resumo, valor, rota, cadeia..." autocomplete="off">
+      </div>
+      <div class="logs-filtros-acoes">
+        <button type="button" class="btn ba bs" id="btnFiltrarLogs" onclick="carregarLogsAuditoria(true)">Filtrar</button>
+        <button type="button" class="btn bs logs-btn-sec" id="btnLimparLogs" onclick="limparFiltrosLogs()">Limpar</button>
+        <span class="logs-contador" id="logsContador"></span>
+      </div>
+      <div class="logs-correlacao-banner" id="logsCorrelacaoBanner" style="display:none">
+        <span id="logsCorrelacaoTexto"></span>
+        <button type="button" class="btn bs logs-btn-sec" onclick="sairCadeiaLogs()">Ver todos</button>
+      </div>
+    </div>
+    <div id="logsLista" class="logs-lista"></div>
+  </div>
+  <div class="drawer-footer logs-footer">
+    <button type="button" class="btn ba bs btn-block" id="btnCarregarMaisLogs" onclick="carregarMaisLogsAuditoria()" style="display:none">Carregar mais registros</button>
   </div>
 </div></div>
 
@@ -270,7 +341,7 @@
     <select id="rendLocalConta">
       <option value="">— Sem vínculo de conta —</option>
     </select>
-    <small id="rendLocalContaInfo" style="display:none;color:var(--text-muted);font-size:12px">Cada lançamento de <b>aporte</b>, <b>saque</b> ou <b>rendimento</b> (exceto projeção) criará automaticamente uma movimentação nesta conta, no mesmo mês, com tag [Aporte]/[Saque]/[Rendimento]. A movimentação é somente leitura — altere ou exclua o lançamento na aba Rendimentos para ajustá-la.</small>
+    <small id="rendLocalContaInfo" style="display:none;color:var(--text-muted);font-size:12px">Cada lançamento de <b>aporte (+)</b>, <b>saque (-)</b> ou <b>rendimento (+)</b> (exceto projeção) cria automaticamente uma movimentação somente leitura nesta conta, no mesmo mês ([Aporte]/[Saque]/[Rendimento]). Lançamentos individuais podem marcar a opção <b>"Não refletir na conta"</b> para transferências ou ajustes internos.</small>
   </div>
   <div class="mb">
     <button class="btn br" id="rendLocalDelBtn" onclick="excluirRendimentoLocal()" style="margin-right:auto;display:none"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-trash-2"></use></svg> Excluir</button>
@@ -301,6 +372,13 @@
       <span id="rendLancDiffLabel">Usar valor final informado e lançar só a diferença em relação ao mês anterior (R$ 0,00).</span>
     </label>
   </div>
+  <div id="rendLancIgnorarReflexoBox" style="display:none;margin-top:6px">
+    <label class="check-label" style="font-size:13px">
+      <input type="checkbox" id="rendLancIgnorarReflexo">
+      <span>Não refletir na conta vinculada</span>
+    </label>
+  </div>
+  <small id="rendLancReflexoInfo" style="display:none;margin-top:8px;padding:6px 8px;border-radius:6px;background:var(--bg-body);border:1px solid var(--border);color:var(--text-muted);font-size:12px;line-height:1.35"></small>
   <div class="mb" style="margin-top:8px">
     <button class="btn" id="rendBtnUndo" style="display:none;background:var(--warning);color:#fff" onclick="desfazerRend()"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-undo-2"></use></svg> Desfazer</button>
     <button class="btn" onclick="fecharEefetivarRend()">Fechar</button>
@@ -321,6 +399,13 @@
   </div>
   <div class="fr"><label>Mês</label><select id="rendAddMes"></select></div>
   <div class="fr"><label>Valor (R$)</label><input type="text" id="rendAddValor" placeholder="0,00"></div>
+  <div id="rendAddIgnorarReflexoBox" style="display:none;margin-bottom:8px">
+    <label class="check-label" style="font-size:13px">
+      <input type="checkbox" id="rendAddIgnorarReflexo">
+      <span>Não refletir na conta vinculada</span>
+    </label>
+  </div>
+  <small id="rendAddReflexoInfo" style="display:none;margin-bottom:10px;padding:6px 8px;border-radius:6px;background:var(--bg-body);border:1px solid var(--border);color:var(--text-muted);font-size:12px;line-height:1.35"></small>
   <div class="mb">
     <button class="btn" onclick="fecharModal('ovRendAdd')">Cancelar</button>
     <button class="btn ba" onclick="salvarRendimentoAdd()">Salvar</button>

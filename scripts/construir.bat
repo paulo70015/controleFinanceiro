@@ -79,6 +79,7 @@ call "%PYTHON_CMD%" -m PyInstaller ^
     --onefile ^
     --noconsole ^
     --name "ControleFinanceiro" ^
+    --icon "static\icons\app.ico" ^
     --add-data "index.html;." ^
     --add-data "partials;partials" ^
     --add-data "static;static" ^

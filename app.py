@@ -45,6 +45,10 @@ from financeiro.interfaces.http.db_backup_routes import create_db_backup_bluepri
 from financeiro.interfaces.http.dashboard_routes import create_dashboard_blueprint
 from financeiro.interfaces.http.home_routes import create_home_blueprint
 from financeiro.interfaces.http.rendimentos_routes import create_rendimentos_blueprint
+from financeiro.interfaces.http.auditoria_routes import (
+    create_auditoria_blueprint,
+    registrar_middleware_auditoria,
+)
 from financeiro.infrastructure.repository_factory import get_db_mode
 from financeiro.infrastructure.runtime.tray import run_windows_tray
 
@@ -69,11 +73,13 @@ def register_blueprints(flask_app):
     flask_app.register_blueprint(create_dashboard_blueprint())
     flask_app.register_blueprint(create_home_blueprint())
     flask_app.register_blueprint(create_rendimentos_blueprint())
+    flask_app.register_blueprint(create_auditoria_blueprint())
 
 
 def create_app():
     flask_app = Flask(__name__, template_folder=BASE_DIR)
     register_blueprints(flask_app)
+    registrar_middleware_auditoria(flask_app)
 
     # BUG-8: payloads inválidos/parciais não devem gerar 500 genérico.
     # KeyError (campo obrigatório ausente) e ValueError (valor inválido)

@@ -92,7 +92,14 @@ def get_table_data(page: Page) -> list[list[str]]:
 #  Pre-condicoes (setup helpers)
 # ═══════════════════════════════════════════════════════════════
 
-def criar_categoria(page: Page, nome: str, incluir_fixas: bool = False, is_cartao: bool = False, tooltip: str = ""):
+def criar_categoria(
+    page: Page,
+    nome: str,
+    incluir_fixas: bool = False,
+    is_cartao: bool = False,
+    permite_multiplos: bool = False,
+    tooltip: str = "",
+):
     """Cria uma categoria via modal ovC."""
     page.click('button:has-text("+ Categoria")')
     page.wait_for_selector("#ovC.show")
@@ -101,6 +108,8 @@ def criar_categoria(page: Page, nome: str, incluir_fixas: bool = False, is_carta
         page.check("#cFixas")
     if is_cartao:
         page.check("#cCartao")
+    elif permite_multiplos:
+        page.check("#cMultiplos")
     if tooltip:
         fill_input(page, "#cTooltip", tooltip)
     page.click("#ovC .btn.ba")  # Botao Salvar (azul)

@@ -52,6 +52,7 @@ def _get_sqlite_connection(**kwargs):
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys = ON')
+    conn.execute('PRAGMA recursive_triggers = ON')
     conn.execute('PRAGMA busy_timeout = 5000')
     return conn
 
@@ -82,6 +83,7 @@ def _ensure_sqlite_initialized():
 # Nome da classe -> módulo onde ela vive (convenção SQLite/Supabase<nome>Repository)
 _MODULO_REPOSITORIO = {
     "Admin": "admin_repository",
+    "Auditoria": "auditoria_repository",
     "Categorias": "categorias_repository",
     "Contas": "contas_repository",
     "CSV": "csv_repository",
@@ -152,3 +154,7 @@ def get_csv_repository():
 
 def get_db_backup_repository():
     return _get_repository("DBBackup")
+
+
+def get_auditoria_repository():
+    return _get_repository("Auditoria")

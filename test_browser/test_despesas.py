@@ -46,9 +46,12 @@ class TestCriarDespesa:
             "Categoria Alimentacao nao encontrada"
 
     def test_criar_despesa_cartao(self, page: Page):
+        dados = get_table_data(page)
+        if not any("OutrosTest" in (row[0] or "") for row in dados):
+            criar_categoria(page, "OutrosTest", permite_multiplos=True)
         page.click('button:has-text("+ Despesa")')
         page.wait_for_selector("#ovD.show")
-        select_option(page, "#dC", "Alimentacao")
+        select_option(page, "#dC", "OutrosTest")
         select_option(page, "#dM", "2")
         fill_input(page, "#dV", "200,00")
         fill_input(page, "#dN", "Cartao credito")
@@ -89,6 +92,7 @@ class TestEditarDespesa:
         modal_should_be_visible(page, "ovDet")
 
     def test_editar_valor_despesa(self, page: Page):
+        # Categoria simples (valor único) abre diretamente em modo de edição com foco em #aV
         criar_despesa(page, "Alimentacao", 4, "100,00", "Antes edicao")
         wait_for_table(page)
         dados = get_table_data(page)
@@ -99,15 +103,37 @@ class TestEditarDespesa:
 
         btn_add = page.locator('#ovDet button[onclick="addLanc()"]')
         btn_close = page.locator('#ovDet button[onclick="addLancEFechar()"]')
-        expect(btn_add).to_have_text("+ Lançar")
-        expect(btn_close).to_have_text("Salvar e fechar")
+        expect(btn_add).to_be_hidden()
+        expect(btn_close).to_have_text("Alterar e fechar")
+        expect(page.locator("#detMesContainer")).to_be_hidden()
+        expect(page.locator("#detIgnorarContainer")).to_be_hidden()
+        expect(page.locator("#aV")).to_have_value("100,00")
+        expect(page.locator("#aN")).to_have_value("Antes edicao")
 
-        botoes_edit = page.locator("#ovDet button[onclick^='editarDet']")
-        assert botoes_edit.count() > 0
-        botoes_edit.first.click()
+        fill_input(page, "#aV", "250,00")
+        btn_close.click()
+        wait_for_load(page)
+        modal_should_be_hidden(page, "ovDet")
 
+    def test_editar_valor_despesa_multiplos(self, page: Page):
+        # Categoria com múltiplos lançamentos mantém lista + botão + Lançar -> Alterar
+        dados = get_table_data(page)
+        if not any("CartaoEditTest" in (row[0] or "") for row in dados):
+            criar_categoria(page, "CartaoEditTest", is_cartao=True)
+        criar_despesa(page, "CartaoEditTest", 4, "100,00", "Antes edicao")
+        wait_for_table(page)
+        dados = get_table_data(page)
+        linha_idx = _encontrar_indice(dados, "CartaoEditTest")
+        assert linha_idx is not None
+        page.click(f"#tw table tbody tr:nth-child({linha_idx + 1}) td:nth-child(5)")
+        page.wait_for_selector("#ovDet.show", timeout=3000)
+
+        btn_add = page.locator('#ovDet button[onclick="addLanc()"]')
+        btn_close = page.locator('#ovDet button[onclick="addLancEFechar()"]')
+        # Cartão com 1 lançamento já abre em modo de edição direto
         expect(btn_add).to_have_text("Alterar")
         expect(btn_close).to_have_text("Alterar e fechar")
+        expect(page.locator("#aV")).to_have_value("100,00")
 
         fill_input(page, "#aV", "250,00")
         btn_add.click()
@@ -130,11 +156,9 @@ class TestExcluirDespesa:
         assert linha_idx is not None
         page.click(f"#tw table tbody tr:nth-child({linha_idx + 1}) td:nth-child(6)")
         page.wait_for_selector("#ovDet.show", timeout=3000)
-        botoes_del = page.locator("#ovDet button[onclick^='delD']")
-        if botoes_del.count() > 0:
-            botoes_del.first.click()
-            page.wait_for_timeout(300)
-        page.click('#ovDet button:has-text("Fechar")')
+        btn_excluir = page.locator("#detBtnExcluirUnico")
+        expect(btn_excluir).to_be_visible()
+        btn_excluir.click()
         wait_for_load(page)
         modal_should_be_hidden(page, "ovDet")
 

@@ -27,7 +27,7 @@ class SupabaseDashboardRepository:
         
         # Categorias
         cats_response = client.table("categorias") \
-            .select("id, nome, inclui_fixas, conta_vinculada_id, tooltip, is_cartao") \
+            .select("id, nome, inclui_fixas, conta_vinculada_id, tooltip, is_cartao, permite_multiplos") \
             .eq("ano", ano) \
             .order("ordem") \
             .execute()
@@ -526,7 +526,7 @@ class SupabaseDashboardRepository:
         )
         rendimentos_lancamentos = (
             client.table("rendimentos_lancamentos")
-            .select("id, mes, local_id, tipo, valor, nota")
+            .select("id, mes, local_id, tipo, valor, nota, ignorar_reflexo")
             .eq("ano", ano)
             .order("mes")
             .order("id")

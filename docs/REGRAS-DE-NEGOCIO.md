@@ -26,7 +26,8 @@ O Controle Financeiro Pessoal é estruturado sobre duas premissas centrais:
 As categorias agrupam os gastos do ano na tabela de despesas.
 - **`inclui_fixas`:** Categoria especial (normalmente uma por ano) que agrega automaticamente despesas fixas órfãs que não possuam `cat_id` explicitamente atribuído.
 - **`conta_vinculada_id`:** Quando preenchido com o ID de uma conta corrente, cada despesa lançada nesta categoria cria automaticamente um lançamento de débito correspondente em `depositos_conta`.
-- **`is_cartao`:** Identifica que a categoria representa um cartão de crédito. Altera o comportamento visual e operacional para compatibilidade com faturas fechadas e compras parceladas.
+- **`is_cartao`:** Identifica que a categoria representa um cartão de crédito. Sempre aceita múltiplos lançamentos no mês e oculta o checkbox *"Não somar no total do mês (Despesa de Cartão)"*.
+- **`permite_multiplos`:** Permite múltiplos lançamentos na mesma célula `(ano, mes, categoria)` (ex.: categoria `Outros`). Quando tanto `is_cartao` quanto `permite_multiplos` são `0`, a categoria opera em **modo de valor único**: aceita apenas 1 valor e 1 texto por mês (upsert no backend em `POST /api/despesa` e `/api/despesa/lote`) e abre o modal `#ovDet` diretamente em modo de edição com foco no campo Valor, sem lista, seletor de mês ou checkbox de ignorar total. Células legadas com mais de 1 item continuam exibindo a lista até serem consolidadas. Receitas (`__rec__`) permanecem sempre permitindo múltiplos lançamentos.
 
 ---
 
@@ -121,10 +122,11 @@ $$\text{Rendimento Líquido} = \text{Valor Final Informado} - \text{Saldo Base A
 Locais de rendimento podem ser vinculados a uma conta corrente (`conta_vinculada_id`).
 
 A arquitetura adota a **Visão B (Conta Corrente = Patrimônio Total)**:
-- **Aporte:** Gera automaticamente uma movimentação na conta vinculada (`tipo = 'aporte'`), pois o dinheiro permanece sob a custódia patrimonial da entidade.
-- **Rendimento:** Gera automaticamente uma movimentação na conta vinculada (`tipo = 'rendimento'`), representando riqueza nova adicionada.
-- **Saque:** **Não reflete** na conta vinculada, pois o resgate de um investimento para a própria conta é uma conversão interna de ativos, evitando creditar o saldo duas vezes.
-- **Chave Estrangeira de Reflexo (`rendimento_lancamento_id`):** Todas as movimentações geradas por rendimentos guardam o ID do lançamento de origem. Se o lançamento for editado ou apagado, a movimentação refletida na conta é atualizada ou excluída em cascata reversa.
+- **Aporte:** Gera automaticamente uma movimentação na conta vinculada (`tipo = 'aporte'`, valor positivo `+valor`), pois o dinheiro entra no investimento sob custódia da conta (e reduz o Saldo Disponível do mês).
+- **Saque:** Gera automaticamente uma movimentação de débito na conta vinculada (`tipo = 'saque'`, valor negativo `-valor`), compensando saídas/resgates do investimento (e aumentando o Saldo Disponível do mês).
+- **Rendimento:** Gera automaticamente uma movimentação na conta vinculada (`tipo = 'rendimento'`, valor `+valor`), representando riqueza nova adicionada (sem alterar o Saldo Disponível do mês).
+- **Opt-out Individual (`ignorar_reflexo`):** Lançamentos marcados com **"Não refletir na conta vinculada"** (`ignorar_reflexo = true`) não criam nem mantêm movimentação refletida na conta vinculada (útil para transferências/reaplicações internas ou ajustes históricos).
+- **Chave Estrangeira de Reflexo (`rendimento_lancamento_id`):** Todas as movimentações geradas por rendimentos guardam o ID do lançamento de origem. Se o lançamento for editado (incluindo alternar `ignorar_reflexo`) ou apagado, a movimentação refletida na conta é atualizada ou excluída em cascata reversa.
 
 ---
 

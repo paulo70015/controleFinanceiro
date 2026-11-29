@@ -26,8 +26,54 @@ function atualizarRendLancDiffUi() {
   if (labelEl) {
     labelEl.textContent = `Usar valor final informado e lançar só a diferença em relação ao saldo antes do rendimento (${BRL(obterValorAnteriorRendimentoLancamento())}).`;
   }
+  const localId = parseInt(document.getElementById('rendLancLocalId')?.value || rendCtx.local_id || '0');
+  atualizarReflexoRendimentoUi({
+    infoId: 'rendLancReflexoInfo',
+    boxId: 'rendLancIgnorarReflexoBox',
+    checkId: 'rendLancIgnorarReflexo',
+    localId,
+    tipo: tipoEl.value,
+  });
 }
 window.atualizarRendLancDiffUi = atualizarRendLancDiffUi;
+
+function atualizarReflexoRendimentoUi({ infoId, boxId, checkId, localId, tipo }) {
+  const infoEl = document.getElementById(infoId);
+  const boxEl = boxId ? document.getElementById(boxId) : null;
+  const checkEl = checkId ? document.getElementById(checkId) : null;
+  const local = (dados.rendimentos_locais || []).find(l => String(l.id) === String(localId));
+  const conta = local && local.conta_vinculada_id
+    ? (dados.contas || []).find(c => String(c.id) === String(local.conta_vinculada_id))
+    : null;
+
+  if (!conta) {
+    if (boxEl) boxEl.style.display = 'none';
+    if (infoEl) {
+      infoEl.style.display = 'none';
+      infoEl.innerHTML = '';
+    }
+    return;
+  }
+
+  if (boxEl) boxEl.style.display = 'block';
+  if (!infoEl) return;
+
+  const nomeConta = window.formatBankIconsSafe
+    ? window.formatBankIconsSafe(conta.nome || '')
+    : (conta.nome || '');
+  const ignorar = Boolean(checkEl && checkEl.checked);
+
+  if (ignorar) {
+    infoEl.innerHTML = `Sem reflexo na conta <b>${nomeConta}</b>: este lançamento não criará movimentação em Movimentações.`;
+  } else if (tipo === 'saque') {
+    infoEl.innerHTML = `Reflexo automático na conta <b>${nomeConta}</b>: criará débito de <b>-valor</b> ([Saque]) em Movimentações do mês (aumenta o Saldo do mês). Marque <b>"Não refletir na conta vinculada"</b> para ajustes ou transferências internas.`;
+  } else if (tipo === 'aporte') {
+    infoEl.innerHTML = `Reflexo automático na conta <b>${nomeConta}</b>: criará crédito de <b>+valor</b> ([Aporte]) em Movimentações do mês (reduz o Saldo do mês). Marque <b>"Não refletir na conta vinculada"</b> para transferências entre locais vinculados.`;
+  } else {
+    infoEl.innerHTML = `Reflexo automático na conta <b>${nomeConta}</b>: criará crédito de <b>+valor</b> ([Rendimento]) em Movimentações do mês (não altera o Saldo do mês).`;
+  }
+  infoEl.style.display = 'block';
+}
 
 function obterValorAnteriorRendimentoLancamento() {
   const localId = parseInt(document.getElementById('rendLancLocalId')?.value || rendCtx.local_id || '0');
@@ -63,18 +109,34 @@ document.addEventListener('change', function(e) {
     atualizarRendLancDiffUi();
     const valEl = document.getElementById('rendLancValor');
     if (valEl) valEl.focus();
-  } else if (e.target && e.target.id === 'rendAddTipo') {
-    const valEl = document.getElementById('rendAddValor');
-    if (valEl) valEl.focus();
+  } else if (e.target && e.target.id === 'rendLancIgnorarReflexo') {
+    atualizarRendLancDiffUi();
+  } else if (
+    e.target &&
+    (e.target.id === 'rendAddTipo' || e.target.id === 'rendAddLocal' || e.target.id === 'rendAddIgnorarReflexo')
+  ) {
+    const localId = parseInt(document.getElementById('rendAddLocal')?.value || '0');
+    const tipo = document.getElementById('rendAddTipo')?.value || 'rendimento';
+    atualizarReflexoRendimentoUi({
+      infoId: 'rendAddReflexoInfo',
+      boxId: 'rendAddIgnorarReflexoBox',
+      checkId: 'rendAddIgnorarReflexo',
+      localId,
+      tipo,
+    });
+    if (e.target.id === 'rendAddTipo') {
+      const valEl = document.getElementById('rendAddValor');
+      if (valEl) valEl.focus();
+    }
   }
 });
 
-window.editarRend = function(id, tipo, valor, nota) {
+window.editarRend = function(id, tipo, valor, nota, ignorarReflexo = false) {
   window.iniciarEdicaoInline({
     checkLock: true,
     onInit: () => {
       rendEditandoId = id;
-      rendOriginalData = { tipo, valor, nota };
+      rendOriginalData = { tipo, valor, nota, ignorar_reflexo: Boolean(ignorarReflexo) };
     },
     campos: [
       { id: 'rendLancTipo', valor: tipo || 'aporte' },
@@ -88,6 +150,8 @@ window.editarRend = function(id, tipo, valor, nota) {
   });
   const diffEl = document.getElementById('rendLancDiff');
   if (diffEl) diffEl.checked = false;
+  const ignorarEl = document.getElementById('rendLancIgnorarReflexo');
+  if (ignorarEl) ignorarEl.checked = Boolean(ignorarReflexo);
   atualizarRendLancDiffUi();
 };
 
@@ -353,6 +417,15 @@ function abrirRendimentoAdd() {
   selMes.value = String(new Date().getMonth() + 1);
   document.getElementById('rendAddTipo').value = 'rendimento';
   document.getElementById('rendAddValor').value = '';
+  const addIgnorarEl = document.getElementById('rendAddIgnorarReflexo');
+  if (addIgnorarEl) addIgnorarEl.checked = false;
+  atualizarReflexoRendimentoUi({
+    infoId: 'rendAddReflexoInfo',
+    boxId: 'rendAddIgnorarReflexoBox',
+    checkId: 'rendAddIgnorarReflexo',
+    localId: selLocal.value,
+    tipo: 'rendimento',
+  });
   abrirModal('ovRendAdd');
   setTimeout(() => document.getElementById('rendAddValor').focus(), 120);
 }
@@ -364,6 +437,14 @@ function abrirRendimentoLoteLocal(localId) {
     const selMes = document.getElementById('rendAddMes');
     if (selLocal) selLocal.value = String(localId);
     if (selMes) selMes.value = '0';
+    const tipo = document.getElementById('rendAddTipo')?.value || 'rendimento';
+    atualizarReflexoRendimentoUi({
+      infoId: 'rendAddReflexoInfo',
+      boxId: 'rendAddIgnorarReflexoBox',
+      checkId: 'rendAddIgnorarReflexo',
+      localId,
+      tipo,
+    });
   }, 20);
 }
 
@@ -411,6 +492,7 @@ async function salvarRendimentoAdd() {
   const mes = parseInt(document.getElementById('rendAddMes').value || '0');
   let valor = parseVal(document.getElementById('rendAddValor').value);
   const nota = '';
+  const ignorar_reflexo = Boolean(document.getElementById('rendAddIgnorarReflexo')?.checked);
 
   if (!local_id) return alert('Selecione o local');
   if (valor === null) return alert('Informe o valor');
@@ -429,13 +511,13 @@ async function salvarRendimentoAdd() {
       await safeApiCall('/api/rendimento/lancamento/lote', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ano, mes_inicio: 1, local_id, tipo, valor: valor || 0, nota }),
+        body: JSON.stringify({ ano, mes_inicio: 1, local_id, tipo, valor: valor || 0, nota, ignorar_reflexo }),
       }, 'Falha ao salvar em lote');
     } else {
       await safeApiCall('/api/rendimento/lancamento', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ano, mes, local_id, tipo, valor: valor || 0, nota }),
+        body: JSON.stringify({ ano, mes, local_id, tipo, valor: valor || 0, nota, ignorar_reflexo }),
       }, 'Falha ao salvar');
     }
     fecharModal('ovRendAdd');
@@ -700,12 +782,15 @@ async function abrirRendimentoLanc(localId, localNome, mes) {
   if (valEl) valEl.value = '';
   const diffEl = document.getElementById('rendLancDiff');
   if (diffEl) diffEl.checked = true;
-  atualizarRendLancDiffUi();
+  const ignorarEl = document.getElementById('rendLancIgnorarReflexo');
+  if (ignorarEl) ignorarEl.checked = false;
 
   const locked = typeof isAnoBloqueado !== 'undefined' && isAnoBloqueado;
   tipoEl.disabled = locked;
   if (valEl) valEl.disabled = locked;
   if (diffEl) diffEl.disabled = locked;
+  if (ignorarEl) ignorarEl.disabled = locked;
+  atualizarRendLancDiffUi();
   const b1 = document.querySelector('button[onclick="salvarRendimentoLancamento()"]');
   const b2 = document.querySelector('button[onclick="salvarRendimentoLancamentoEFechar()"]');
   if (b1) b1.style.display = locked ? 'none' : 'inline-block';
@@ -765,10 +850,14 @@ async function carregarRendimentoDetalhe() {
       let tipoColor = row.tipo === 'aporte' ? 'var(--azul)' : (row.tipo === 'saque' ? 'var(--vermelho)' : 'var(--text-main)');
       if (row.tipo === 'rendimento' && valor < 0) tipoColor = 'var(--vermelho)';
       const valorTxt = (row.tipo === 'saque' || valor < 0) ? `-${BRL(valor)}` : BRL(valor);
-      const notaExibicao = formatarValorMonetario(row.nota);
+      const notaBase = formatarValorMonetario(row.nota);
+      const semReflexoTag = row.ignorar_reflexo
+        ? '<span style="font-size:11px;color:var(--text-muted);margin-left:4px">[Sem reflexo]</span>'
+        : '';
+      const notaExibicao = notaBase ? `${notaBase}${semReflexoTag}` : semReflexoTag.trim();
       const notaEscaped = (row.nota || '').replace(/'/g, "\\'").replace(/"/g, "&quot;");
       const locked = typeof isAnoBloqueado !== 'undefined' && isAnoBloqueado;
-      return buildRowDetalheHtml(`${tipoTxt}: ${valorTxt}`, tipoColor, notaExibicao, locked ? '' : `excluirRendimentoLancamento(${row.id})`, locked ? '' : `editarRend(${row.id}, '${row.tipo}', ${valor}, '${notaEscaped}')`, row.id);
+      return buildRowDetalheHtml(`${tipoTxt}: ${valorTxt}`, tipoColor, notaExibicao, locked ? '' : `excluirRendimentoLancamento(${row.id})`, locked ? '' : `editarRend(${row.id}, '${row.tipo}', ${valor}, '${notaEscaped}', ${Boolean(row.ignorar_reflexo)})`, row.id);
     }).join('');
   } catch (error) {
     el.innerHTML = `<p style="color:var(--vermelho);font-size:12px;padding:6px 0">Erro: ${error.message}</p>`;
@@ -810,11 +899,13 @@ async function salvarRendimentoLancamento() {
       const valorLancamento = tipo === 'rendimento' && valor !== null && diffEl?.checked
         ? obterValorRendimentoPorDiferenca(local_id, mes, valor)
         : valor;
+      const ignorarEl = document.getElementById('rendLancIgnorarReflexo');
+      const ignorar_reflexo = Boolean(ignorarEl && ignorarEl.checked);
       const url = rendEditandoId ? '/api/rendimento/lancamento/' + rendEditandoId : '/api/rendimento/lancamento';
       const method = rendEditandoId ? 'PUT' : 'POST';
       const body = rendEditandoId 
-          ? { tipo, valor: valorLancamento || 0, nota }
-          : { ano, mes, local_id, tipo, valor: valorLancamento || 0, nota };
+          ? { tipo, valor: valorLancamento || 0, nota, ignorar_reflexo }
+          : { ano, mes, local_id, tipo, valor: valorLancamento || 0, nota, ignorar_reflexo };
           
       await safeApiCall(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) }, 'Falha ao salvar');
       if (rendEditandoId) {
@@ -833,6 +924,9 @@ async function salvarRendimentoLancamento() {
     const valInput = document.getElementById('rendLancValor');
     if (valInput) valInput.value = '';
     if (diffEl && !rendEditandoId) diffEl.checked = tipo === 'rendimento';
+    const ignorarResetEl = document.getElementById('rendLancIgnorarReflexo');
+    if (ignorarResetEl) ignorarResetEl.checked = false;
+    atualizarRendLancDiffUi();
     await debouncedLoad();
     setView('rendimentos', false);
     await carregarRendimentoDetalhe();
@@ -864,6 +958,8 @@ async function fecharEefetivarRend() {
     await debouncedLoad();
   }
   rendEditandoId = null;
+  const ignorarEl = document.getElementById('rendLancIgnorarReflexo');
+  if (ignorarEl) ignorarEl.checked = false;
   toggleEditUiRend(false);
   fecharModal('ovRendLanc');
 }

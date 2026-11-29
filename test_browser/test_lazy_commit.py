@@ -22,7 +22,7 @@ def setup_dados(page: Page):
     dados = get_table_data(page)
     tem_cat = any("LazyTest" in (row[0] or "") for row in dados)
     if not tem_cat:
-        criar_categoria(page, "LazyTest")
+        criar_categoria(page, "LazyTest", permite_multiplos=True)
     criar_despesa(page, "LazyTest", 6, "75,00", "Teste lazy commit")
 
 

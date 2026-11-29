@@ -113,7 +113,7 @@ class SupabaseRendimentosRepository:
         client: Client = self.client_factory()
         
         response = client.table("rendimentos_lancamentos") \
-            .select("id, ano, mes, local_id, tipo, valor, nota, data_alteracao") \
+            .select("id, ano, mes, local_id, tipo, valor, nota, ignorar_reflexo, data_alteracao") \
             .eq("ano", ano) \
             .eq("mes", mes) \
             .eq("local_id", local_id) \
@@ -126,7 +126,7 @@ class SupabaseRendimentosRepository:
         """Retorna o lançamento por id ou None."""
         client: Client = self.client_factory()
         response = client.table("rendimentos_lancamentos") \
-            .select("id, ano, mes, local_id, tipo, valor, nota") \
+            .select("id, ano, mes, local_id, tipo, valor, nota, ignorar_reflexo") \
             .eq("id", lancamento_id) \
             .limit(1) \
             .execute()
@@ -136,7 +136,7 @@ class SupabaseRendimentosRepository:
         """Retorna os lançamentos de um local em um ano (para reverter reflexos)."""
         client: Client = self.client_factory()
         response = client.table("rendimentos_lancamentos") \
-            .select("id, ano, mes, local_id, tipo, valor, nota") \
+            .select("id, ano, mes, local_id, tipo, valor, nota, ignorar_reflexo") \
             .eq("ano", ano) \
             .eq("local_id", local_id) \
             .execute()
@@ -146,7 +146,7 @@ class SupabaseRendimentosRepository:
         """Retorna os lançamentos de um local em TODOS os anos (BUG-9)."""
         client: Client = self.client_factory()
         response = client.table("rendimentos_lancamentos") \
-            .select("id, ano, mes, local_id, tipo, valor, nota") \
+            .select("id, ano, mes, local_id, tipo, valor, nota, ignorar_reflexo") \
             .eq("local_id", local_id) \
             .execute()
         return response.data
@@ -161,19 +161,21 @@ class SupabaseRendimentosRepository:
             "local_id": lanc.local_id,
             "tipo": lanc.tipo,
             "valor": lanc.valor,
-            "nota": lanc.nota
+            "nota": lanc.nota,
+            "ignorar_reflexo": bool(getattr(lanc, "ignorar_reflexo", False)),
         }).execute()
         
         return response.data[0]["id"]
 
-    def update_lancamento(self, lancamento_id: int, tipo: str, valor: float, nota: str) -> None:
+    def update_lancamento(self, lancamento_id: int, tipo: str, valor: float, nota: str, ignorar_reflexo: bool = False) -> None:
         """Atualiza lançamento de rendimento"""
         client: Client = self.client_factory()
         
         client.table("rendimentos_lancamentos").update({
             "tipo": tipo,
             "valor": valor,
-            "nota": nota
+            "nota": nota,
+            "ignorar_reflexo": bool(ignorar_reflexo),
         }).eq("id", lancamento_id).execute()
 
     def delete_lancamento(self, lancamento_id: int) -> None:

@@ -17,7 +17,7 @@ class SQLiteDashboardRepository:
         cats = [
             dict(r)
             for r in conn.execute(
-                "SELECT id,nome,inclui_fixas,conta_vinculada_id,tooltip,is_cartao FROM categorias WHERE ano=? ORDER BY ordem",
+                "SELECT id,nome,inclui_fixas,conta_vinculada_id,tooltip,is_cartao,permite_multiplos FROM categorias WHERE ano=? ORDER BY ordem",
                 (ano,),
             ).fetchall()
         ]
@@ -358,7 +358,7 @@ class SQLiteDashboardRepository:
             rendimentos_lancamentos = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT id, mes, local_id, tipo, valor, nota FROM rendimentos_lancamentos WHERE ano=? ORDER BY mes, id",
+                    "SELECT id, mes, local_id, tipo, valor, nota, ignorar_reflexo FROM rendimentos_lancamentos WHERE ano=? ORDER BY mes, id",
                     (ano,),
                 ).fetchall()
             ]

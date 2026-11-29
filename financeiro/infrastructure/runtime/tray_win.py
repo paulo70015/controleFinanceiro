@@ -47,18 +47,47 @@ def run_win_tray(on_exit_sync, app_url="http://localhost:8080"):
         _fields_ = [("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uID", wt.UINT), ("uFlags", wt.UINT), ("uCallbackMessage", wt.UINT), ("hIcon", wt.HICON), ("szTip", ctypes.c_wchar * 128), ("dwState", wt.DWORD), ("dwStateMask", wt.DWORD), ("szInfo", ctypes.c_wchar * 256), ("uVersion", wt.UINT), ("szInfoTitle", ctypes.c_wchar * 64), ("dwInfoFlags", wt.DWORD), ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", wt.HICON)]
 
     def _make_hicon():
+        # 1. Carrega o mesmo ícone azul com '$' embutido no app/executável (DRY)
+        try:
+            base_dir = sys._MEIPASS if getattr(sys, "frozen", False) else os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "..", "..", "..")
+            )
+            ico_path = os.path.join(base_dir, "static", "icons", "app.ico")
+            if os.path.exists(ico_path):
+                IMAGE_ICON = 1
+                LR_LOADFROMFILE = 0x0010
+                LR_DEFAULTSIZE = 0x0040
+                user32.LoadImageW.restype = wt.HICON
+                user32.LoadImageW.argtypes = [
+                    wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ctypes.c_int, ctypes.c_int, wt.UINT
+                ]
+                hicon = user32.LoadImageW(None, ico_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE)
+                if hicon:
+                    return hicon
+        except Exception:
+            pass
+        # 2. Fallback: extrai ícone embutido no próprio .exe
+        if getattr(sys, "frozen", False):
+            hicon = shell32.ExtractIconW(0, sys.executable, 0)
+            if hicon:
+                return hicon
+        # 3. Fallback via Pillow (círculo azul com '$')
         try:
             from PIL import Image, ImageDraw
             import io as _io
             img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
             draw = ImageDraw.Draw(img)
-            draw.ellipse([1, 1, 30, 30], fill=(21, 101, 192, 255))
-            draw.text((7, 9), "CF", fill=(255, 255, 255, 255))
+            draw.ellipse([1, 1, 30, 30], fill=(29, 111, 221, 255))
+            draw.text((12, 9), "$", fill=(255, 255, 255, 255))
             buf = _io.BytesIO()
             img.save(buf, format="ICO", sizes=[(32, 32)])
             data = buf.getvalue()
-            hicon = user32.CreateIconFromResourceEx(ctypes.cast(ctypes.c_char_p(data[22:]), ctypes.POINTER(ctypes.c_byte)), len(data) - 22, 1, 0x00030000, 32, 32, 0)
-            if hicon: return hicon
+            hicon = user32.CreateIconFromResourceEx(
+                ctypes.cast(ctypes.c_char_p(data[22:]), ctypes.POINTER(ctypes.c_byte)),
+                len(data) - 22, 1, 0x00030000, 32, 32, 0
+            )
+            if hicon:
+                return hicon
         except Exception:
             pass
         return shell32.ExtractIconW(0, sys.executable, 0)
