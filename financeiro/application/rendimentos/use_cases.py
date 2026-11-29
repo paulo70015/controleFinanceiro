@@ -1,5 +1,11 @@
 from financeiro.domain.contas.entities import MovimentacaoMensal
-from financeiro.domain.rendimentos.entities import RendimentoLancamento, RendimentoLocal
+from financeiro.domain.rendimentos.entities import (
+    RendimentoLancamento,
+    RendimentoLocal,
+    calcular_saldo_dezembro,
+    montar_lancamento_saldo_anterior,
+    nota_saldo_anterior,
+)
 from financeiro.domain.validacao import parse_valor_finito
 
 
@@ -64,6 +70,7 @@ class RendimentosUseCases:
         if self.contas_repository is not None:
             self._remover_reflexos_local(ano=ano, local_id=local_id)
         self.repository.delete_lancamentos_local_ano(ano=ano, local_id=local_id)
+        self._sincronizar_saldo_ano_seguinte(ano=ano, local_id=local_id)
 
     def detalhar(self, ano: int, mes: int, local_id: int) -> list[dict]:
         return self.repository.get_lancamentos_detalhe(ano=ano, mes=mes, local_id=local_id)
@@ -105,6 +112,7 @@ class RendimentosUseCases:
         except Exception:
             self.repository.delete_lancamento(lancamento_id)
             raise
+        self._sincronizar_saldo_ano_seguinte(ano=lanc.ano, local_id=lanc.local_id)
         return lancamento_id
 
     def lancar_lote(self, payload: dict) -> None:
@@ -137,6 +145,7 @@ class RendimentosUseCases:
             for lancamento_id in criados:
                 self.repository.delete_lancamento(lancamento_id)
             raise
+        self._sincronizar_saldo_ano_seguinte(ano=ano, local_id=local_id)
 
     def editar_lancamento(self, lancamento_id: int, payload: dict) -> None:
         tipo, valor, nota = self._validar_payload_lancamento(payload)
@@ -150,17 +159,26 @@ class RendimentosUseCases:
             lancamento_id, tipo, valor, nota, ignorar_reflexo=ignorar_reflexo
         )
         # Recalcula o reflexo (upsert) ou o remove se não deve mais refletir.
-        if self.contas_repository is not None:
-            lanc = self.repository.get_lancamento_by_id(lancamento_id)
-            if lanc:
-                self._refletir_em_conta_vinculada(
-                    self._lancamento_para_reflexo(lanc), lancamento_id
-                )
+        lanc_pos = self.repository.get_lancamento_by_id(lancamento_id) or lanc_atual
+        if self.contas_repository is not None and lanc_pos:
+            self._refletir_em_conta_vinculada(
+                self._lancamento_para_reflexo(lanc_pos), lancamento_id
+            )
+        if lanc_pos:
+            self._sincronizar_saldo_ano_seguinte(
+                ano=int(lanc_pos["ano"]), local_id=int(lanc_pos["local_id"])
+            )
 
     def excluir_lancamento(self, lancamento_id: int) -> None:
+        get_lanc = getattr(self.repository, "get_lancamento_by_id", None)
+        lanc = get_lanc(lancamento_id) if callable(get_lanc) else None
         if self.contas_repository is not None:
             self.contas_repository.delete_movimentacao_reflexo(lancamento_id)
         self.repository.delete_lancamento(lancamento_id)
+        if lanc:
+            self._sincronizar_saldo_ano_seguinte(
+                ano=int(lanc["ano"]), local_id=int(lanc["local_id"])
+            )
 
     def definir_projecao(self, payload: dict) -> None:
         local_id = int(payload["local_id"])
@@ -170,6 +188,12 @@ class RendimentosUseCases:
             if taxa <= 0:
                 raise ValueError("Taxa de projeção deve ser maior que zero.")
         self.repository.update_projecao_taxa(local_id=local_id, taxa=taxa)
+        get_local = getattr(self.repository, "get_local_by_id", None)
+        local = get_local(local_id) if callable(get_local) else None
+        if local:
+            self._sincronizar_saldo_ano_seguinte(
+                ano=int(local["ano"]), local_id=local_id
+            )
 
     def reordenar_locais(self, payload: dict) -> None:
         ordem_ids = payload.get("ordem_ids", [])
@@ -293,3 +317,97 @@ class RendimentosUseCases:
             self._refletir_em_conta_vinculada(
                 self._lancamento_para_reflexo(lanc), lanc["id"]
             )
+
+    # ------------------------------------------------------------------
+    # Sincronização de saldo Dezembro -> Janeiro do ano seguinte
+    # ------------------------------------------------------------------
+
+    def _sincronizar_saldo_ano_seguinte(self, ano: int, local_id: int) -> None:
+        """Propaga alterações no saldo acumulado de Dezembro de um local para
+        Janeiro do ano seguinte (em cascata), quando o local homônimo existir."""
+        get_by_nome = getattr(self.repository, "get_local_by_nome_ano", None)
+        if not callable(get_by_nome):
+            return
+
+        ano_atual = int(ano)
+        local_atual_id = int(local_id)
+        visitados: set[tuple[int, int]] = set()
+
+        while (ano_atual, local_atual_id) not in visitados:
+            visitados.add((ano_atual, local_atual_id))
+            local_atual = self.repository.get_local_by_id(local_atual_id)
+            if not local_atual:
+                break
+
+            ano_seguinte = ano_atual + 1
+            local_seguinte = get_by_nome(ano=ano_seguinte, nome=local_atual["nome"])
+            if not local_seguinte:
+                break
+
+            lancs_atual = self.repository.get_lancamentos_local_ano(
+                ano=ano_atual, local_id=local_atual_id
+            )
+            saldo_dez = calcular_saldo_dezembro(
+                lancs_atual, local_atual.get("projecao_taxa")
+            )
+
+            nota_ref = nota_saldo_anterior(ano_atual)
+            lancs_seg_ano = self.repository.get_lancamentos_local_ano(
+                ano=ano_seguinte, local_id=local_seguinte["id"]
+            )
+            lanc_transporte = next(
+                (
+                    r
+                    for r in lancs_seg_ano
+                    if int(r.get("mes") or 0) == 1
+                    and (r.get("nota") or "").strip() == nota_ref
+                ),
+                None,
+            )
+
+            novo_lanc = montar_lancamento_saldo_anterior(
+                ano_origem=ano_atual,
+                ano_destino=ano_seguinte,
+                local_id_destino=local_seguinte["id"],
+                saldo_dezembro=saldo_dez,
+            )
+
+            alterou = False
+            if lanc_transporte is not None:
+                if novo_lanc is None:
+                    if self.contas_repository is not None:
+                        self.contas_repository.delete_movimentacao_reflexo(
+                            lanc_transporte["id"]
+                        )
+                    self.repository.delete_lancamento(lanc_transporte["id"])
+                    alterou = True
+                else:
+                    valor_atual = round(float(lanc_transporte.get("valor") or 0.0), 2)
+                    if (
+                        lanc_transporte.get("tipo") != novo_lanc.tipo
+                        or valor_atual != novo_lanc.valor
+                        or not bool(lanc_transporte.get("ignorar_reflexo", False))
+                    ):
+                        self.repository.update_lancamento(
+                            lanc_transporte["id"],
+                            novo_lanc.tipo,
+                            novo_lanc.valor,
+                            novo_lanc.nota,
+                            ignorar_reflexo=True,
+                        )
+                        if self.contas_repository is not None:
+                            self.contas_repository.delete_movimentacao_reflexo(
+                                lanc_transporte["id"]
+                            )
+                        alterou = True
+            elif novo_lanc is not None and not lancs_seg_ano:
+                # Local do ano seguinte estava completamente vazio (ex: duplicado
+                # quando Dezembro ainda tinha saldo zero) — cria o transporte.
+                self.repository.add_lancamento(novo_lanc)
+                alterou = True
+
+            if not alterou:
+                break
+
+            ano_atual = ano_seguinte
+            local_atual_id = int(local_seguinte["id"])

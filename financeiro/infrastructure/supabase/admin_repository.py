@@ -3,6 +3,10 @@ Repositório de Admin - Supabase
 Migrado de SQLite para PostgreSQL via Supabase
 """
 
+from financeiro.domain.rendimentos.entities import (
+    calcular_saldo_dezembro,
+    montar_lancamento_saldo_anterior,
+)
 from financeiro.infrastructure.supabase.client import Client
 
 
@@ -127,6 +131,7 @@ class SupabaseAdminRepository:
         
         # Duplicar rendimentos - locais
         rend_locais_map = {}
+        rend_locais_taxa = {}
         rend_locais_response = client.table("rendimentos_locais") \
             .select("id, nome, ordem, conta_vinculada_id, projecao_taxa") \
             .eq("ano", ano_origem) \
@@ -141,27 +146,41 @@ class SupabaseAdminRepository:
                 "projecao_taxa": rl.get("projecao_taxa"),
             }).execute()
             rend_locais_map[rl["id"]] = new_local_response.data[0]["id"]
+            rend_locais_taxa[rl["id"]] = rl.get("projecao_taxa")
         
-        # Duplicar rendimentos - lançamentos
+        # Rendimentos: transporta apenas o saldo acumulado de Dezembro do ano de
+        # origem para Janeiro do ano de destino (meses seguintes ficam a cargo da projeção).
         rend_lanc_response = client.table("rendimentos_lancamentos") \
-            .select("mes, local_id, tipo, valor, nota, ignorar_reflexo") \
+            .select("mes, local_id, tipo, valor, nota") \
             .eq("ano", ano_origem) \
             .execute()
         
+        lancs_por_local = {}
+        for rl in rend_lanc_response.data or []:
+            lancs_por_local.setdefault(rl["local_id"], []).append(rl)
+
         rend_lanc_insert = []
-        for rl in rend_lanc_response.data:
-            novo_local_id = rend_locais_map.get(rl["local_id"])
-            if not novo_local_id:
-                continue
-            rend_lanc_insert.append({
-                "ano": ano_destino,
-                "mes": rl["mes"],
-                "local_id": novo_local_id,
-                "tipo": rl["tipo"],
-                "valor": rl["valor"],
-                "nota": rl["nota"],
-                "ignorar_reflexo": bool(rl.get("ignorar_reflexo", False)),
-            })
+        for old_local_id, novo_local_id in rend_locais_map.items():
+            saldo_dez = calcular_saldo_dezembro(
+                lancs_por_local.get(old_local_id, []),
+                rend_locais_taxa.get(old_local_id),
+            )
+            lanc_jan = montar_lancamento_saldo_anterior(
+                ano_origem=ano_origem,
+                ano_destino=ano_destino,
+                local_id_destino=novo_local_id,
+                saldo_dezembro=saldo_dez,
+            )
+            if lanc_jan is not None:
+                rend_lanc_insert.append({
+                    "ano": lanc_jan.ano,
+                    "mes": lanc_jan.mes,
+                    "local_id": lanc_jan.local_id,
+                    "tipo": lanc_jan.tipo,
+                    "valor": lanc_jan.valor,
+                    "nota": lanc_jan.nota,
+                    "ignorar_reflexo": bool(lanc_jan.ignorar_reflexo),
+                })
         
         if rend_lanc_insert:
             client.table("rendimentos_lancamentos").insert(rend_lanc_insert).execute()

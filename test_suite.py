@@ -1028,6 +1028,121 @@ def test_busca_unificada_ano(r):
         requests.delete(f"{BASE_URL}/api/ano/{ano_outro}")
 
 
+@runner.test("Duplicar ano: rendimentos copia saldo de Dezembro para Janeiro e sincroniza alterações")
+def test_duplicar_ano_rendimentos_dezembro_para_janeiro(r):
+    from financeiro.domain.rendimentos.entities import calcular_saldo_dezembro, nota_saldo_anterior
+
+    ano_origem = ANO_TESTE + 6
+    ano_destino = ANO_TESTE + 7
+    requests.post(f"{BASE_URL}/api/ano", json={"ano": ano_origem})
+
+    nome_conta = f"Conta Rend Dup {ano_origem}"
+    resp = requests.post(f"{BASE_URL}/api/conta", json={"nome": nome_conta, "saldo_inicial": 0})
+    assert resp.status_code == 200, f"Criar conta: {resp.text}"
+    conta_id = _query_db("SELECT id FROM contas_correntes WHERE nome=?", (nome_conta,))[0][0]
+
+    try:
+        resp = requests.post(f"{BASE_URL}/api/rendimento/local", json={
+            "ano": ano_origem,
+            "nome": "CDB Transporte",
+            "conta_vinculada_id": conta_id,
+        })
+        assert resp.status_code == 200, f"Criar local: {resp.text}"
+        local_id = resp.json().get("id")
+
+        resp = requests.post(f"{BASE_URL}/api/rendimento/projecao", json={
+            "local_id": local_id,
+            "taxa": 1.0,
+        })
+        assert resp.status_code == 200, f"Definir taxa: {resp.text}"
+
+        # Jan: aporte 10.000; Fev: rendimento real 200; Mar..Dez: projetado a 1%
+        resp = requests.post(f"{BASE_URL}/api/rendimento/lancamento", json={
+            "ano": ano_origem, "mes": 1, "local_id": local_id,
+            "tipo": "aporte", "valor": 10000.0, "nota": "",
+        })
+        assert resp.status_code == 200, f"Lancar aporte: {resp.text}"
+
+        resp = requests.post(f"{BASE_URL}/api/rendimento/lancamento", json={
+            "ano": ano_origem, "mes": 2, "local_id": local_id,
+            "tipo": "rendimento", "valor": 200.0, "nota": "",
+        })
+        assert resp.status_code == 200, f"Lancar rendimento: {resp.text}"
+
+        saldo_dez_esperado = calcular_saldo_dezembro(
+            [
+                {"mes": 1, "tipo": "aporte", "valor": 10000.0, "nota": ""},
+                {"mes": 2, "tipo": "rendimento", "valor": 200.0, "nota": ""},
+            ],
+            projecao_taxa=1.0,
+        )
+
+        # Duplicar ano_origem -> ano_destino
+        resp = requests.post(f"{BASE_URL}/api/duplicar_ano", json={
+            "ano_origem": ano_origem,
+            "ano_destino": ano_destino,
+        })
+        assert resp.status_code == 200, f"Duplicar ano: {resp.text}"
+
+        local_dest = _query_db(
+            "SELECT id, projecao_taxa FROM rendimentos_locais WHERE ano=? AND nome=?",
+            (ano_destino, "CDB Transporte"),
+        )
+        assert local_dest and abs(local_dest[0][1] - 1.0) < 0.001
+        local_dest_id = local_dest[0][0]
+
+        lancs_dest = _query_db(
+            "SELECT mes, tipo, valor, nota, ignorar_reflexo FROM rendimentos_lancamentos WHERE ano=? AND local_id=?",
+            (ano_destino, local_dest_id),
+        )
+        assert len(lancs_dest) == 1, f"Deveria ter apenas 1 lançamento em Jan, veio: {lancs_dest}"
+        mes, tipo, valor, nota, ignorar_reflexo = lancs_dest[0]
+        assert mes == 1
+        assert tipo == "aporte"
+        assert abs(valor - saldo_dez_esperado) < 0.01, f"Esperado {saldo_dez_esperado}, veio {valor}"
+        assert nota == nota_saldo_anterior(ano_origem)
+        assert ignorar_reflexo == 1
+
+        # Transporte não gera movimentação duplicada na conta vinculada no ano destino
+        movs_dest = _query_db(
+            "SELECT 1 FROM movimentacoes_mensais WHERE ano=? AND conta_id=?",
+            (ano_destino, conta_id),
+        )
+        assert not movs_dest, "Transporte de saldo não deve duplicar movimentação na conta vinculada"
+
+        # Alterar Dezembro do ano_origem (em aberto) -> deve refletir automaticamente em Jan do ano_destino
+        resp = requests.post(f"{BASE_URL}/api/rendimento/lancamento", json={
+            "ano": ano_origem, "mes": 12, "local_id": local_id,
+            "tipo": "rendimento", "valor": 500.0, "nota": "",
+        })
+        assert resp.status_code == 200, f"Lancar rendimento dez: {resp.text}"
+
+        novo_saldo_dez = calcular_saldo_dezembro(
+            [
+                {"mes": 1, "tipo": "aporte", "valor": 10000.0, "nota": ""},
+                {"mes": 2, "tipo": "rendimento", "valor": 200.0, "nota": ""},
+                {"mes": 12, "tipo": "rendimento", "valor": 500.0, "nota": ""},
+            ],
+            projecao_taxa=1.0,
+        )
+        lancs_dest_pos = _query_db(
+            "SELECT mes, tipo, valor, nota, ignorar_reflexo FROM rendimentos_lancamentos WHERE ano=? AND local_id=?",
+            (ano_destino, local_dest_id),
+        )
+        assert len(lancs_dest_pos) == 1
+        assert abs(lancs_dest_pos[0][2] - novo_saldo_dez) < 0.01, (
+            f"Esperado atualização em Jan/{ano_destino} para {novo_saldo_dez}, veio {lancs_dest_pos[0][2]}"
+        )
+        assert lancs_dest_pos[0][4] == 1
+
+        print("    ✓ Duplicação transportou Dezembro -> Janeiro e sincronizou alteração posterior")
+    finally:
+        requests.delete(f"{BASE_URL}/api/ano/{ano_destino}")
+        requests.delete(f"{BASE_URL}/api/ano/{ano_origem}")
+        if conta_id:
+            requests.delete(f"{BASE_URL}/api/conta/{conta_id}")
+
+
 
 # ============================================================================
 # EXECUÇÃO

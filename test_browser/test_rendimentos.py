@@ -604,3 +604,140 @@ class TestRendimentosSemNotaEFocoNoValor:
 
         page.locator("#ovRendLanc button:has-text('Fechar')").first.click()
         wait_for_table(page)
+
+
+class TestDuplicarAnoRendimentos:
+    """
+    Valida que ao duplicar um ano:
+      - O saldo acumulado de Dezembro do ano de origem é transportado para Janeiro do ano destino;
+      - Os meses do ano destino (Jan..Dez) calculam com a taxa de projeção preservada;
+      - Alterar Dezembro do ano de origem reflete automaticamente em Janeiro do ano destino.
+    """
+
+    def _valor_numerico(self, texto: str) -> float:
+        return float(texto.replace("R$", "").replace(".", "").replace(",", ".").strip())
+
+    def test_duplicar_ano_leva_dezembro_para_janeiro_e_sincroniza(self, page: Page, server_url: str):
+        from test_browser.helpers import ANO_TESTE
+
+        ano_origem = ANO_TESTE + 70
+        ano_destino = ANO_TESTE + 71
+        local_nome = "CDB Virada Ano"
+
+        # Garante estado limpo
+        page.request.delete(f"{server_url}/api/ano/{ano_destino}")
+        page.request.delete(f"{server_url}/api/ano/{ano_origem}")
+
+        try:
+            page.goto(f"{server_url}/?ano={ano_origem}")
+            page.wait_for_function(
+                "() => window.CF_BOOT && (document.querySelector('#tw table') || document.querySelector('.view-tab'))"
+            )
+            alternar_visao(page, "rendimentos")
+
+            # Cria local, aporte de 10.000 em Jan e projeção de 1%
+            page.click('button:has-text("+ Local")')
+            page.wait_for_selector("#ovRendLocal.show", timeout=3000)
+            fill_input(page, "#rendLocalNome", local_nome)
+            page.click("#ovRendLocal .btn.ba")
+            wait_for_load(page)
+            wait_for_table(page)
+
+            page.click('button:has-text("+ Lançamento")')
+            page.wait_for_selector("#ovRendAdd.show", timeout=3000)
+            select_option(page, "#rendAddLocal", local_nome)
+            select_option(page, "#rendAddTipo", "aporte")
+            select_option(page, "#rendAddMes", "1")
+            fill_input(page, "#rendAddValor", "10000,00")
+            page.click("#ovRendAdd .btn.ba")
+            wait_for_load(page)
+            modal_should_be_hidden(page, "ovRendAdd")
+            wait_for_table(page)
+
+            # Define projeção de 1%
+            linha_local = page.locator("#tw tbody tr").filter(has_text=local_nome).first
+            linha_local.locator(".btn-kebab").click(force=True)
+            page.wait_for_timeout(200)
+            page.locator(".dropdown-content a:has-text('Projetar rendimentos'):visible").first.click(force=True)
+            page.wait_for_selector("#ovRendProj.show", timeout=3000)
+            fill_input(page, "#rendProjPct", "1,00")
+            page.click("#ovRendProj .btn.ba")
+            wait_for_load(page)
+            wait_for_table(page)
+
+            linha_local = page.locator("#tw tbody tr").filter(has_text=local_nome).first
+            saldo_dez_origem = self._valor_numerico(linha_local.locator("td").nth(12).inner_text())
+            assert saldo_dez_origem > 11000.0
+
+            # Duplica ano_origem -> ano_destino via UI
+            page.click('button:has-text("Ano")')
+            page.wait_for_selector("#ovAno.show", timeout=3000)
+            page.fill("#anoNovoVal", str(ano_destino))
+            page.check("#anoNovoDuplicar")
+            expect(page.locator("#anoNovoDuplicarInfo")).to_be_visible()
+            page.click("#ovAno .btn.bv")
+            page.wait_for_url(f"**/?ano={ano_destino}", timeout=15000)
+            page.wait_for_load_state("networkidle")
+            alternar_visao(page, "rendimentos")
+            wait_for_table(page)
+
+            # Na linha "Saldo" (sem projeções), Jan deve ser igual ao saldo de Dez do ano origem
+            saldo_real_jan_dest = self._valor_numerico(
+                page.locator("#tw .tr-rend-normal td").nth(1).inner_text()
+            )
+            assert abs(saldo_real_jan_dest - saldo_dez_origem) < 0.01, (
+                f"Saldo Jan/{ano_destino}={saldo_real_jan_dest} != Dez/{ano_origem}={saldo_dez_origem}"
+            )
+
+            # Célula Jan do local deve estar projetada (+1% sobre saldo_dez_origem) e Fev +1% sobre Jan
+            linha_dest = page.locator("#tw tbody tr").filter(has_text=local_nome).first
+            cel_jan = linha_dest.locator("td").nth(1)
+            assert "rend-projecao" in (cel_jan.get_attribute("class") or "")
+            val_jan_dest = self._valor_numerico(cel_jan.inner_text())
+            esperado_jan = round(saldo_dez_origem + round(saldo_dez_origem * 0.01, 2), 2)
+            assert abs(val_jan_dest - esperado_jan) < 0.01, f"Jan={val_jan_dest}, esperado={esperado_jan}"
+
+            val_fev_dest = self._valor_numerico(linha_dest.locator("td").nth(2).inner_text())
+            esperado_fev = round(val_jan_dest + round(val_jan_dest * 0.01, 2), 2)
+            assert abs(val_fev_dest - esperado_fev) < 0.01, f"Fev={val_fev_dest}, esperado={esperado_fev}"
+
+            # Volta para ano_origem, adiciona aporte de 1.000 em Dezembro e valida reflexo em ano_destino
+            page.goto(f"{server_url}/?ano={ano_origem}")
+            page.wait_for_function(
+                "() => window.CF_BOOT && (document.querySelector('#tw table') || document.querySelector('.view-tab'))"
+            )
+            alternar_visao(page, "rendimentos")
+            wait_for_table(page)
+
+            page.click('button:has-text("+ Lançamento")')
+            page.wait_for_selector("#ovRendAdd.show", timeout=3000)
+            select_option(page, "#rendAddLocal", local_nome)
+            select_option(page, "#rendAddTipo", "aporte")
+            select_option(page, "#rendAddMes", "12")
+            fill_input(page, "#rendAddValor", "1000,00")
+            page.click("#ovRendAdd .btn.ba")
+            wait_for_load(page)
+            modal_should_be_hidden(page, "ovRendAdd")
+            wait_for_table(page)
+
+            linha_origem_pos = page.locator("#tw tbody tr").filter(has_text=local_nome).first
+            novo_saldo_dez = self._valor_numerico(linha_origem_pos.locator("td").nth(12).inner_text())
+            assert novo_saldo_dez > saldo_dez_origem + 999.0
+
+            # Confirma atualização automática em Janeiro do ano_destino
+            page.goto(f"{server_url}/?ano={ano_destino}")
+            page.wait_for_function(
+                "() => window.CF_BOOT && (document.querySelector('#tw table') || document.querySelector('.view-tab'))"
+            )
+            alternar_visao(page, "rendimentos")
+            wait_for_table(page)
+
+            novo_saldo_real_jan = self._valor_numerico(
+                page.locator("#tw .tr-rend-normal td").nth(1).inner_text()
+            )
+            assert abs(novo_saldo_real_jan - novo_saldo_dez) < 0.01, (
+                f"Jan/{ano_destino} não sincronizou: obtido={novo_saldo_real_jan}, esperado={novo_saldo_dez}"
+            )
+        finally:
+            page.request.delete(f"{server_url}/api/ano/{ano_destino}")
+            page.request.delete(f"{server_url}/api/ano/{ano_origem}")

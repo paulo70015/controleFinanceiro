@@ -1,3 +1,9 @@
+from financeiro.domain.rendimentos.entities import (
+    calcular_saldo_dezembro,
+    montar_lancamento_saldo_anterior,
+)
+
+
 class SQLiteAdminRepository:
     def __init__(self, connection_factory):
         self.connection_factory = connection_factory
@@ -68,6 +74,7 @@ class SQLiteAdminRepository:
             )
 
         rend_locais_map = {}
+        rend_locais_taxa = {}
         rend_locais = conn.execute(
             "SELECT id,nome,ordem,conta_vinculada_id,projecao_taxa FROM rendimentos_locais WHERE ano=?",
             (ano_origem,),
@@ -79,20 +86,42 @@ class SQLiteAdminRepository:
                 (ano_destino, rl["nome"], rl["ordem"], rl["conta_vinculada_id"], projecao_taxa),
             )
             rend_locais_map[rl["id"]] = cur.lastrowid
+            rend_locais_taxa[rl["id"]] = projecao_taxa
 
+        # Rendimentos: transporta apenas o saldo acumulado de Dezembro do ano de
+        # origem para Janeiro do ano de destino (meses seguintes ficam a cargo da projeção).
         rend_lanc = conn.execute(
-            "SELECT mes,local_id,tipo,valor,nota,ignorar_reflexo FROM rendimentos_lancamentos WHERE ano=?",
+            "SELECT mes,local_id,tipo,valor,nota FROM rendimentos_lancamentos WHERE ano=?",
             (ano_origem,),
         ).fetchall()
+        lancs_por_local = {}
         for rl in rend_lanc:
-            novo_local_id = rend_locais_map.get(rl["local_id"])
-            if not novo_local_id:
-                continue
-            ignorar_reflexo = rl["ignorar_reflexo"] if "ignorar_reflexo" in rl.keys() else 0
-            conn.execute(
-                "INSERT INTO rendimentos_lancamentos(ano,mes,local_id,tipo,valor,nota,ignorar_reflexo) VALUES(?,?,?,?,?,?,?)",
-                (ano_destino, rl["mes"], novo_local_id, rl["tipo"], rl["valor"], rl["nota"], ignorar_reflexo),
+            lancs_por_local.setdefault(rl["local_id"], []).append(dict(rl))
+
+        for old_local_id, novo_local_id in rend_locais_map.items():
+            saldo_dez = calcular_saldo_dezembro(
+                lancs_por_local.get(old_local_id, []),
+                rend_locais_taxa.get(old_local_id),
             )
+            lanc_jan = montar_lancamento_saldo_anterior(
+                ano_origem=ano_origem,
+                ano_destino=ano_destino,
+                local_id_destino=novo_local_id,
+                saldo_dezembro=saldo_dez,
+            )
+            if lanc_jan is not None:
+                conn.execute(
+                    "INSERT INTO rendimentos_lancamentos(ano,mes,local_id,tipo,valor,nota,ignorar_reflexo) VALUES(?,?,?,?,?,?,?)",
+                    (
+                        lanc_jan.ano,
+                        lanc_jan.mes,
+                        lanc_jan.local_id,
+                        lanc_jan.tipo,
+                        lanc_jan.valor,
+                        lanc_jan.nota,
+                        bool(lanc_jan.ignorar_reflexo),
+                    ),
+                )
         conn.commit()
         conn.close()
 

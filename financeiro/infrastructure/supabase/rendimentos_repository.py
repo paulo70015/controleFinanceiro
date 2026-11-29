@@ -68,6 +68,17 @@ class SupabaseRendimentosRepository:
             .execute()
         return response.data[0] if response.data else None
 
+    def get_local_by_nome_ano(self, ano: int, nome: str) -> Optional[dict]:
+        """Retorna o local homônimo de um ano específico ou None."""
+        client: Client = self.client_factory()
+        response = client.table("rendimentos_locais") \
+            .select("id, ano, nome, ordem, projecao_taxa, conta_vinculada_id") \
+            .eq("ano", ano) \
+            .eq("nome", nome) \
+            .limit(1) \
+            .execute()
+        return response.data[0] if response.data else None
+
     def update_projecao_taxa(self, local_id: int, taxa: Optional[float]) -> None:
         """Atualiza taxa de projeção do local"""
         client: Client = self.client_factory()

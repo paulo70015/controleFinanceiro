@@ -27,6 +27,16 @@ class _RendimentosRepositoryFake:
     def get_local_by_id(self, local_id):
         return self.locais.get(local_id)
 
+    def get_local_by_nome_ano(self, ano, nome):
+        for local in self.locais.values():
+            if local.get("ano") == ano and local.get("nome") == nome:
+                return local
+        return None
+
+    def update_projecao_taxa(self, local_id, taxa):
+        if local_id in self.locais:
+            self.locais[local_id]["projecao_taxa"] = taxa
+
     def update_local(self, local_id, nome, conta_vinculada_id=None):
         if local_id in self.locais:
             self.locais[local_id].update({
@@ -549,3 +559,246 @@ def test_bug16_reorder_rejeita_locais_de_anos_diferentes():
 
     with pytest.raises(ValueError, match="mesmo ano"):
         use_cases.reordenar_locais({"ordem_ids": [1, 2]})
+
+
+# ============================================================================
+# TRANSPORTE DE SALDO DEZEMBRO -> JANEIRO E SINCRONIZAÇÃO ENTRE ANOS
+# ============================================================================
+
+
+def test_calcular_saldo_dezembro_com_projecao_e_excecoes():
+    from financeiro.domain.rendimentos.entities import (
+        calcular_saldo_dezembro,
+        montar_lancamento_saldo_anterior,
+        nota_saldo_anterior,
+    )
+
+    # Aporte 1000 em Jan, rendimento real 50 em Jan, saque 50 em Fev,
+    # projeção cancelada em Mar, restante (Abr..Dez = 9 meses) projetado a 1%
+    lancs = [
+        {"mes": 1, "tipo": "aporte", "valor": 1000.0, "nota": ""},
+        {"mes": 1, "tipo": "rendimento", "valor": 50.0, "nota": ""},
+        {"mes": 1, "tipo": "rendimento", "valor": 999.0, "nota": "Projeção"},  # legado ignorado
+        {"mes": 2, "tipo": "saque", "valor": 50.0, "nota": ""},
+        # Fev sem rendimento real -> saldo antes = 1000, projeta 1% = 10 -> 1010
+        {"mes": 3, "tipo": "rendimento", "valor": 0.0, "nota": "Projeção cancelada"},
+        # Mar cancelada -> continua 1010
+    ]
+    esperado = 1010.0
+    for _ in range(4, 13):
+        esperado = round(esperado + round(esperado * 0.01, 2), 2)
+
+    saldo = calcular_saldo_dezembro(lancs, projecao_taxa=1.0)
+    assert saldo == esperado
+
+    lanc_jan = montar_lancamento_saldo_anterior(2026, 2027, 99, saldo)
+    assert lanc_jan is not None
+    assert lanc_jan.ano == 2027
+    assert lanc_jan.mes == 1
+    assert lanc_jan.local_id == 99
+    assert lanc_jan.tipo == "aporte"
+    assert lanc_jan.valor == esperado
+    assert lanc_jan.nota == nota_saldo_anterior(2026)
+    assert lanc_jan.ignorar_reflexo is True
+
+    assert montar_lancamento_saldo_anterior(2026, 2027, 99, 0.0) is None
+    lanc_neg = montar_lancamento_saldo_anterior(2026, 2027, 99, -150.25)
+    assert lanc_neg is not None
+    assert lanc_neg.tipo == "saque"
+    assert lanc_neg.valor == 150.25
+    assert lanc_neg.ignorar_reflexo is True
+
+
+def test_sincronizar_alteracao_dezembro_reflete_em_janeiro_e_cascata():
+    from financeiro.domain.rendimentos.entities import (
+        calcular_saldo_dezembro,
+        nota_saldo_anterior,
+    )
+
+    repo = _RendimentosRepositoryFake(
+        locais={
+            1: {"id": 1, "ano": 2026, "nome": "CDB", "conta_vinculada_id": 7, "projecao_taxa": 1.0},
+            2: {"id": 2, "ano": 2027, "nome": "CDB", "conta_vinculada_id": 7, "projecao_taxa": 1.0},
+            3: {"id": 3, "ano": 2028, "nome": "CDB", "conta_vinculada_id": 7, "projecao_taxa": 1.0},
+        }
+    )
+    contas = _ContasRepositoryFake()
+    use_cases = RendimentosUseCases(repo, contas_repository=contas)
+
+    # Aporte em Jan/2026 (locais 2027 e 2028 ainda vazios) -> cria transporte em cascata
+    use_cases.lancar({"ano": 2026, "mes": 1, "local_id": 1, "tipo": "aporte", "valor": 10000.0, "nota": ""})
+
+    saldo_dez_2026 = calcular_saldo_dezembro(repo.get_lancamentos_local_ano(2026, 1), 1.0)
+    lancs_2027 = repo.get_lancamentos_local_ano(2027, 2)
+    assert len(lancs_2027) == 1
+    assert lancs_2027[0]["mes"] == 1
+    assert lancs_2027[0]["tipo"] == "aporte"
+    assert lancs_2027[0]["valor"] == saldo_dez_2026
+    assert lancs_2027[0]["nota"] == nota_saldo_anterior(2026)
+    assert lancs_2027[0]["ignorar_reflexo"] is True
+
+    saldo_dez_2027 = calcular_saldo_dezembro(lancs_2027, 1.0)
+    lancs_2028 = repo.get_lancamentos_local_ano(2028, 3)
+    assert len(lancs_2028) == 1
+    assert lancs_2028[0]["valor"] == saldo_dez_2027
+    assert lancs_2028[0]["nota"] == nota_saldo_anterior(2027)
+    # Transporte não pode gerar movimentação refletida na conta vinculada
+    assert lancs_2027[0]["id"] not in contas.movimentacoes
+    assert lancs_2028[0]["id"] not in contas.movimentacoes
+
+    # Agora lança rendimento real em Dez/2026 (alterando o valor de dezembro em aberto)
+    lanc_dez_id = use_cases.lancar(
+        {"ano": 2026, "mes": 12, "local_id": 1, "tipo": "rendimento", "valor": 500.0, "nota": ""}
+    )
+    novo_saldo_dez_2026 = calcular_saldo_dezembro(repo.get_lancamentos_local_ano(2026, 1), 1.0)
+    assert novo_saldo_dez_2026 != saldo_dez_2026
+    assert repo.get_lancamentos_local_ano(2027, 2)[0]["valor"] == novo_saldo_dez_2026
+
+    novo_saldo_dez_2027 = calcular_saldo_dezembro(repo.get_lancamentos_local_ano(2027, 2), 1.0)
+    assert repo.get_lancamentos_local_ano(2028, 3)[0]["valor"] == novo_saldo_dez_2027
+
+    # Editar o rendimento de Dez/2026 também atualiza 2027 e 2028
+    use_cases.editar_lancamento(lanc_dez_id, {"tipo": "rendimento", "valor": 800.0, "nota": ""})
+    saldo_pos_edit = calcular_saldo_dezembro(repo.get_lancamentos_local_ano(2026, 1), 1.0)
+    assert repo.get_lancamentos_local_ano(2027, 2)[0]["valor"] == saldo_pos_edit
+
+    # Alterar taxa de projeção em 2026 também atualiza 2027
+    use_cases.definir_projecao({"local_id": 1, "taxa": 2.0})
+    saldo_pos_taxa = calcular_saldo_dezembro(repo.get_lancamentos_local_ano(2026, 1), 2.0)
+    assert repo.get_lancamentos_local_ano(2027, 2)[0]["valor"] == saldo_pos_taxa
+
+    # Excluir todos os lançamentos de 2026 zera Dez/2026 e remove o transporte de 2027 e 2028
+    use_cases.excluir_lancamentos_local_ano(2026, 1)
+    assert repo.get_lancamentos_local_ano(2027, 2) == []
+    assert repo.get_lancamentos_local_ano(2028, 3) == []
+
+
+def test_sincronizar_nao_contamina_ano_seguinte_legado_com_lancamentos_proprios():
+    repo = _RendimentosRepositoryFake(
+        locais={
+            1: {"id": 1, "ano": 2026, "nome": "Tesouro", "conta_vinculada_id": None, "projecao_taxa": None},
+            2: {"id": 2, "ano": 2027, "nome": "Tesouro", "conta_vinculada_id": None, "projecao_taxa": None},
+        }
+    )
+    use_cases = RendimentosUseCases(repo)
+
+    # 2027 já possui lançamento manual próprio (sem nota "Saldo de Dez/2026")
+    use_cases.lancar({"ano": 2027, "mes": 1, "local_id": 2, "tipo": "aporte", "valor": 5000.0, "nota": ""})
+    # Alteração em 2026 não deve duplicar aporte em 2027
+    use_cases.lancar({"ano": 2026, "mes": 12, "local_id": 1, "tipo": "aporte", "valor": 3000.0, "nota": ""})
+
+    lancs_2027 = repo.get_lancamentos_local_ano(2027, 2)
+    assert len(lancs_2027) == 1
+    assert lancs_2027[0]["valor"] == 5000.0
+
+
+def test_supabase_duplicate_year_transporta_apenas_saldo_dezembro():
+    from financeiro.domain.rendimentos.entities import calcular_saldo_dezembro, nota_saldo_anterior
+    from financeiro.infrastructure.supabase.admin_repository import SupabaseAdminRepository
+
+    tabelas = {
+        "anos": [{"ano": 2026}],
+        "categorias": [],
+        "despesas_fixas_cartao": [],
+        "despesas": [],
+        "depositos_conta": [],
+        "receitas": [],
+        "rendimentos_locais": [
+            {"id": 10, "ano": 2026, "nome": "CDB", "ordem": 1, "conta_vinculada_id": 3, "projecao_taxa": 1.0},
+            {"id": 11, "ano": 2026, "nome": "Zerado", "ordem": 2, "conta_vinculada_id": None, "projecao_taxa": 1.0},
+        ],
+        "rendimentos_lancamentos": [
+            {"id": 1, "ano": 2026, "mes": 1, "local_id": 10, "tipo": "aporte", "valor": 1000.0, "nota": "", "ignorar_reflexo": False},
+            {"id": 2, "ano": 2026, "mes": 2, "local_id": 10, "tipo": "rendimento", "valor": 50.0, "nota": "", "ignorar_reflexo": False},
+        ],
+    }
+    next_id = {"rendimentos_locais": 100, "rendimentos_lancamentos": 1000}
+
+    class _Resp:
+        def __init__(self, data):
+            self.data = data
+
+    class _Query:
+        def __init__(self, nome):
+            self.nome = nome
+            self.filters = []
+            self.op = "select"
+            self.payload = None
+
+        def select(self, *_args, **_kwargs):
+            self.op = "select"
+            return self
+
+        def eq(self, col, val):
+            self.filters.append(("eq", col, val))
+            return self
+
+        def neq(self, col, val):
+            self.filters.append(("neq", col, val))
+            return self
+
+        def insert(self, payload):
+            self.op = "insert"
+            self.payload = payload
+            return self
+
+        def upsert(self, payload, **_kwargs):
+            self.op = "upsert"
+            self.payload = payload
+            return self
+
+        def execute(self):
+            rows = tabelas[self.nome]
+            if self.op == "select":
+                out = []
+                for r in rows:
+                    ok = True
+                    for kind, col, val in self.filters:
+                        if kind == "eq" and r.get(col) != val:
+                            ok = False
+                        elif kind == "neq" and r.get(col) == val:
+                            ok = False
+                    if ok:
+                        out.append(dict(r))
+                return _Resp(out)
+            if self.op == "upsert":
+                items = self.payload if isinstance(self.payload, list) else [self.payload]
+                for it in items:
+                    if it not in rows:
+                        rows.append(dict(it))
+                return _Resp(items)
+            if self.op == "insert":
+                items = self.payload if isinstance(self.payload, list) else [self.payload]
+                inserted = []
+                for it in items:
+                    rec = dict(it)
+                    if self.nome in next_id and "id" not in rec:
+                        next_id[self.nome] += 1
+                        rec["id"] = next_id[self.nome]
+                    rows.append(rec)
+                    inserted.append(rec)
+                return _Resp(inserted)
+            return _Resp([])
+
+    class _ClientFake:
+        def table(self, nome):
+            return _Query(nome)
+
+    admin_repo = SupabaseAdminRepository(lambda: _ClientFake())
+    admin_repo.duplicate_year(2026, 2027)
+
+    locais_2027 = [r for r in tabelas["rendimentos_locais"] if r["ano"] == 2027]
+    assert len(locais_2027) == 2
+
+    lancs_2027 = [r for r in tabelas["rendimentos_lancamentos"] if r["ano"] == 2027]
+    assert len(lancs_2027) == 1  # local "Zerado" não gera lançamento
+
+    esperado = calcular_saldo_dezembro(
+        [r for r in tabelas["rendimentos_lancamentos"] if r["ano"] == 2026 and r["local_id"] == 10],
+        1.0,
+    )
+    assert lancs_2027[0]["mes"] == 1
+    assert lancs_2027[0]["tipo"] == "aporte"
+    assert lancs_2027[0]["valor"] == esperado
+    assert lancs_2027[0]["nota"] == nota_saldo_anterior(2026)
+    assert lancs_2027[0]["ignorar_reflexo"] is True

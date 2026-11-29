@@ -53,6 +53,15 @@ class SQLiteRendimentosRepository:
         conn.close()
         return dict(row) if row else None
 
+    def get_local_by_nome_ano(self, ano: int, nome: str) -> Optional[dict]:
+        conn = self.connection_factory()
+        row = conn.execute(
+            "SELECT id,ano,nome,ordem,projecao_taxa,conta_vinculada_id FROM rendimentos_locais WHERE ano=? AND nome=? LIMIT 1",
+            (ano, nome),
+        ).fetchone()
+        conn.close()
+        return dict(row) if row else None
+
     def update_projecao_taxa(self, local_id: int, taxa: Optional[float]) -> None:
         conn = self.connection_factory(auto_sync=True)
         conn.execute(

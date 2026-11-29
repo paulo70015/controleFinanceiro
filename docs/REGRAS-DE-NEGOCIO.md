@@ -179,7 +179,7 @@ Permite clonar a estrutura de um ano para o seguinte mantendo integridade total:
 2. **Categorias:** São clonadas preservando `ordem`, `inclui_fixas`, `conta_vinculada_id`, `tooltip` e a flag `is_cartao`.
 3. **Despesas Fixas com Remapeamento:** As fixas são recriadas no ano novo. Como o `cat_id` do ano anterior não existe no ano novo, o sistema busca a categoria de **mesmo nome** no ano destino e reatribui o `cat_id` correspondente.
 4. **Despesas Manuais:** São clonadas preservando `mes`, `categoria`, `valor`, `nota` e `ignorar_total`. Compras com `ignorar_total = 1` não geram lançamentos em `depositos_conta`.
-5. **Locais de Rendimento:** São clonados preservando `nome`, `ordem`, `conta_vinculada_id` e `projecao_taxa`.
+5. **Locais de Rendimento e Transporte de Saldo:** São clonados preservando `nome`, `ordem`, `conta_vinculada_id` e `projecao_taxa`. Em vez de copiar lançamentos de todos os meses, o sistema calcula o **saldo acumulado final de Dezembro** do ano de origem (incluindo projeções dos meses sem rendimento real) e cria um único lançamento de saldo inicial em **Janeiro** do ano destino (`nota = "Saldo de Dez/<ano_origem>"`, `ignorar_reflexo = true`), deixando Janeiro a Dezembro calcularem a partir da `projecao_taxa`. Se o ano de origem for alterado posteriormente (lançamentos ou taxa de projeção), o saldo transportado em Janeiro do ano seguinte é atualizado automaticamente em cascata.
 6. **Desempenho no Supabase (Bulk Insert):** Inserções são executadas em lotes agrupados em vez de loops N+1 na rede.
 
 ---
