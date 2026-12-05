@@ -28,12 +28,44 @@ function toggleMesEdicaoDet(isEdit) {
   if (!mostrar) select.value = String(detCtx.mes || 1);
 }
 
+function cancelarEdicaoDet(focarValor = true) {
+  window.cancelarEdicaoInline({
+    onReset: () => {
+      editandoId = null;
+      editandoTipo = null;
+      detOriginalData = null;
+    },
+    campos: [
+      { id: 'aV', valor: '' },
+      { id: 'aN', valor: '' },
+      { id: 'detIgnorar', valor: false, type: 'checkbox' },
+      { id: 'detMesEditar', valor: String(detCtx.mes || 1) }
+    ],
+    toggleFn: isEdit => toggleEditUiDet(isEdit, false),
+    focusId: 'aV',
+    focar: focarValor
+  });
+}
+
 function toggleEditUiDet(isEdit, isDep = false) {
-  const b1 = document.querySelector(isDep ? 'button[onclick="salvarDeposito()"]' : 'button[onclick="addLanc()"]');
-  const b2 = document.querySelector(isDep ? 'button[onclick="salvarDepositoEFechar()"]' : 'button[onclick="addLancEFechar()"]');
-  if (b1) b1.textContent = isEdit ? 'Alterar' : '+ Lançar';
-  if (b2) b2.textContent = isEdit ? 'Alterar e fechar' : 'Salvar e fechar';
-  if (!isDep) toggleMesEdicaoDet(isEdit);
+  if (isDep) {
+    window.atualizarUiEdicaoModal({
+      isEdit,
+      btnSaveSelector: 'button[onclick="salvarDeposito()"]',
+      btnSaveCloseSelector: 'button[onclick="salvarDepositoEFechar()"]',
+      btnCancelId: 'depBtnCancelarEdicao'
+    });
+    return;
+  }
+  window.atualizarUiEdicaoModal({
+    isEdit,
+    btnSaveSelector: 'button[onclick="addLanc()"]',
+    btnSaveCloseSelector: 'button[onclick="addLancEFechar()"]',
+    btnCancelId: 'detBtnCancelarEdicao',
+    mostrarCancel: Boolean(isEdit && !detCtx.modoUnicoAtivo),
+    permiteMultiplos: detCtx.permiteMultiplos !== false
+  });
+  toggleMesEdicaoDet(isEdit);
 }
 
 function aplicarLayoutModoDet(modoUnico, temRegistroUnico, locked) {
@@ -55,6 +87,8 @@ function aplicarLayoutModoDet(modoUnico, temRegistroUnico, locked) {
       b2.textContent = temRegistroUnico ? 'Alterar e fechar' : 'Salvar e fechar';
     }
     if (btnDelUnico) btnDelUnico.style.display = (temRegistroUnico && !locked) ? 'inline-flex' : 'none';
+    const btnCancelEdit = document.getElementById('detBtnCancelarEdicao');
+    if (btnCancelEdit) btnCancelEdit.style.display = 'none';
     if (ignContainer) ignContainer.style.display = 'none';
     toggleMesEdicaoDet(false);
   } else {
@@ -172,6 +206,7 @@ async function executarLancamentoDet() {
   }
   editandoId = null;
   editandoTipo = null;
+  detOriginalData = null;
   toggleEditUiDet(false, false);
   return true;
 }
@@ -185,6 +220,7 @@ async function addLancEFechar() {
     detUndoManager.clear();
     editandoId = null;
     editandoTipo = null;
+    detOriginalData = null;
     toggleEditUiDet(false, false);
     fecharModal('ovDet');
     await debouncedLoad();

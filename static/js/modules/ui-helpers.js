@@ -349,3 +349,64 @@ window.iniciarEdicaoInline = function(config) {
     }
   }
 };
+
+window.atualizarUiEdicaoModal = function({
+  isEdit,
+  btnSaveSelector,
+  btnSaveCloseSelector,
+  btnCancelId,
+  mostrarCancel = isEdit,
+  permiteMultiplos = true
+}) {
+  const b1 = btnSaveSelector ? document.querySelector(btnSaveSelector) : null;
+  const b2 = btnSaveCloseSelector ? document.querySelector(btnSaveCloseSelector) : null;
+  if (b1) b1.textContent = isEdit ? 'Alterar' : '+ Lançar';
+  if (b2) b2.textContent = isEdit ? 'Alterar e fechar' : 'Salvar e fechar';
+  if (btnCancelId) {
+    const btnCancel = document.getElementById(btnCancelId);
+    if (btnCancel) {
+      btnCancel.style.display = mostrarCancel ? 'inline-flex' : 'none';
+      btnCancel.classList.toggle('bv', permiteMultiplos);
+      const icon = typeof window.iconSVG === 'function'
+        ? window.iconSVG(permiteMultiplos ? 'plus' : 'x', 'sm')
+        : '';
+      btnCancel.innerHTML = permiteMultiplos
+        ? `${icon} Novo`
+        : `${icon} Cancelar edição`;
+      btnCancel.title = permiteMultiplos
+        ? 'Sair da edição e inserir novo lançamento'
+        : 'Cancelar edição';
+    }
+  }
+};
+
+window.cancelarEdicaoInline = function(config) {
+  if (typeof config.onReset === 'function') {
+    config.onReset();
+  }
+
+  if (Array.isArray(config.campos)) {
+    config.campos.forEach(campo => {
+      const el = document.getElementById(campo.id);
+      if (!el) return;
+      if (campo.type === 'checkbox') {
+        el.checked = Boolean(campo.valor);
+      } else {
+        el.value = (campo.valor !== undefined && campo.valor !== null) ? campo.valor : '';
+      }
+    });
+  }
+
+  if (typeof config.toggleFn === 'function') {
+    config.toggleFn(false);
+  }
+
+  if (typeof config.afterReset === 'function') {
+    config.afterReset();
+  }
+
+  if (config.focar !== false && config.focusId) {
+    const focusEl = document.getElementById(config.focusId);
+    if (focusEl && !focusEl.disabled) focusEl.focus();
+  }
+};

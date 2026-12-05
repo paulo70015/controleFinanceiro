@@ -104,15 +104,8 @@ async function delD(id) {
   if (typeof hideUndoCsvButton === 'function') hideUndoCsvButton();
   detDeleteQueue.push({tipo:'despesa', id});
   if (typeof detUndoManager !== 'undefined') detUndoManager.push({type: 'delete', id: id});
-  if (typeof editandoId !== 'undefined' && editandoId === id) {
-    editandoId = null;
-    editandoTipo = null;
-    detOriginalData = null;
-    const aV = document.getElementById('aV');
-    const aN = document.getElementById('aN');
-    if (aV) aV.value = '';
-    if (aN) aN.value = '';
-    if (typeof toggleEditUiDet === 'function') toggleEditUiDet(false, false);
+  if (typeof editandoId !== 'undefined' && editandoId === id && typeof cancelarEdicaoDet === 'function') {
+    cancelarEdicaoDet(false);
   }
   carregarDetLocal();
 }
@@ -163,6 +156,9 @@ async function delR(id) {
   if (typeof hideUndoCsvButton === 'function') hideUndoCsvButton();
   detDeleteQueue.push({tipo:'receita', id});
   if (typeof detUndoManager !== 'undefined') detUndoManager.push({type: 'delete', id: id});
+  if (typeof editandoId !== 'undefined' && editandoId === id && typeof cancelarEdicaoDet === 'function') {
+    cancelarEdicaoDet(false);
+  }
   carregarDetLocal();
 }
 

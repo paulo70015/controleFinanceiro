@@ -142,6 +142,23 @@ class TestSaqueRendimentos:
         expect(lista).to_contain_text("Saque")
         modal_should_be_visible(page, "ovRendLanc")
 
+        btn_save = page.locator('#ovRendLanc button[onclick="salvarRendimentoLancamento()"]')
+        btn_cancel = page.locator("#rendBtnCancelarEdicao")
+        expect(btn_cancel).to_be_hidden()
+
+        page.locator("#rendLancLista .btn-edit").first.click()
+        expect(btn_save).to_have_text("Alterar")
+        expect(btn_cancel).to_be_visible()
+
+        btn_cancel.click()
+        expect(btn_cancel).to_be_hidden()
+        expect(btn_save).to_have_text("+ Lançar")
+        expect(page.locator("#rendLancValor")).to_have_value("")
+
+        page.click('#ovRendLanc button:has-text("Fechar")')
+        wait_for_load(page)
+        modal_should_be_hidden(page, "ovRendLanc")
+
 
 class TestNormalizacaoSinaisRendimentos:
     def test_saque_negativo_aceito_e_aporte_negativo_vira_saque(self, page: Page):

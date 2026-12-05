@@ -290,3 +290,73 @@ class TestMovimentacaoTipoOutro:
         assert abs((saldo_depois - saldo_antes) - 300) < 0.01, (
             f"Esperado 'outro' somar 300 ao saldo; delta foi {saldo_depois - saldo_antes:.2f}"
         )
+
+
+class TestCancelarEdicaoContas:
+    """Botão '+ Novo' (DRY) sai do modo de edição em #ovDep e #ovMov."""
+
+    def test_cancelar_edicao_deposito_e_movimentacao(self, page: Page):
+        wait_for_table(page)
+        conta_nome = "Conta CancelEdit"
+        if page.locator(f"#tw:has-text('{conta_nome}')").count() == 0:
+            page.click('button:has-text("+ Conta")')
+            page.wait_for_selector("#ovConta.show", timeout=3000)
+            fill_input(page, "#ctN", conta_nome)
+            fill_input(page, "#ctSI", "0")
+            page.click("#ovConta button:has-text('Salvar')")
+            wait_for_load(page)
+            wait_for_table(page)
+
+        # 1) Depósito (#ovDep)
+        linha_conta = page.locator("tr.tr-conta").filter(has_text=conta_nome).first
+        linha_conta.locator("td").nth(3).click()
+        page.wait_for_selector("#ovDep.show", timeout=3000)
+
+        btn_dep_save = page.locator('#ovDep button[onclick="salvarDeposito()"]')
+        btn_dep_cancel = page.locator("#depBtnCancelarEdicao")
+        expect(btn_dep_cancel).to_be_hidden()
+
+        fill_input(page, "#depV", "150,00")
+        fill_input(page, "#depN", "Dep 1")
+        btn_dep_save.click()
+        wait_for_load(page)
+
+        page.locator("#depL .btn-edit").first.click()
+        expect(btn_dep_save).to_have_text("Alterar")
+        expect(btn_dep_cancel).to_be_visible()
+
+        btn_dep_cancel.click()
+        expect(btn_dep_cancel).to_be_hidden()
+        expect(btn_dep_save).to_have_text("+ Lançar")
+        expect(page.locator("#depV")).to_have_value("")
+
+        page.click('#ovDep button:has-text("Fechar")')
+        wait_for_load(page)
+        modal_should_be_hidden(page, "ovDep")
+
+        # 2) Movimentação (#ovMov)
+        page.locator("tr.tr-mov td").nth(6).click()
+        page.wait_for_selector("#ovMov.show", timeout=3000)
+
+        btn_mov_save = page.locator("#movBtnSave")
+        btn_mov_cancel = page.locator("#movBtnCancelarEdicao")
+        expect(btn_mov_cancel).to_be_hidden()
+
+        select_option(page, "#movConta", "❖ " + conta_nome)
+        fill_input(page, "#movValor", "200,00")
+        fill_input(page, "#movNota", "Mov 1")
+        btn_mov_save.click()
+        wait_for_load(page)
+
+        page.locator("#movL .btn-edit").first.click()
+        expect(btn_mov_save).to_have_text("Alterar")
+        expect(btn_mov_cancel).to_be_visible()
+
+        btn_mov_cancel.click()
+        expect(btn_mov_cancel).to_be_hidden()
+        expect(btn_mov_save).to_have_text("+ Lançar")
+        expect(page.locator("#movValor")).to_have_value("")
+
+        page.click('#ovMov button:has-text("Fechar")')
+        wait_for_load(page)
+        modal_should_be_hidden(page, "ovMov")

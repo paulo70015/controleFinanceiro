@@ -105,6 +105,8 @@ document.querySelectorAll('.ov').forEach(o => o.addEventListener('click', e => {
   if (e.target !== o) return;
   if (o.id === 'ovDet') { fecharEefetivarDet(); return; }
   if (o.id === 'ovDep') { fecharEefetivarDep(); return; }
+  if (o.id === 'ovMov') { fecharEefetivarMov(); return; }
+  if (o.id === 'ovRendLanc') { fecharEefetivarRend(); return; }
   fecharModal(o.id);
 }));
 

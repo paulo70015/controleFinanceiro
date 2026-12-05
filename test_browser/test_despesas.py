@@ -106,6 +106,7 @@ class TestEditarDespesa:
         expect(btn_add).to_be_hidden()
         expect(btn_close).to_have_text("Alterar e fechar")
         expect(page.locator("#detMesContainer")).to_be_hidden()
+        expect(page.locator("#detBtnCancelarEdicao")).to_be_hidden()
         expect(page.locator("#detIgnorarContainer")).to_be_hidden()
         expect(page.locator("#aV")).to_have_value("100,00")
         expect(page.locator("#aN")).to_have_value("Antes edicao")
@@ -141,6 +142,79 @@ class TestEditarDespesa:
 
         expect(btn_add).to_have_text("+ Lançar")
         expect(btn_close).to_have_text("Salvar e fechar")
+
+        page.click('#ovDet button:has-text("Fechar")')
+        wait_for_load(page)
+        modal_should_be_hidden(page, "ovDet")
+
+    def test_cartao_lancar_segundo_item_saindo_da_edicao(self, page: Page):
+        # Cartão com 1 item abre em edição, mas botão "+ Novo lançamento" libera inserção do 2º item
+        dados = get_table_data(page)
+        if not any("CartaoMultiTest" in (row[0] or "") for row in dados):
+            criar_categoria(page, "CartaoMultiTest", is_cartao=True)
+        criar_despesa(page, "CartaoMultiTest", 6, "100,00", "Fatura base")
+        wait_for_table(page)
+        dados = get_table_data(page)
+        linha_idx = _encontrar_indice(dados, "CartaoMultiTest")
+        assert linha_idx is not None
+
+        page.click(f"#tw table tbody tr:nth-child({linha_idx + 1}) td:nth-child(7)")
+        page.wait_for_selector("#ovDet.show", timeout=3000)
+
+        btn_add = page.locator('#ovDet button[onclick="addLanc()"]')
+        btn_close = page.locator('#ovDet button[onclick="addLancEFechar()"]')
+        btn_novo = page.locator("#detBtnCancelarEdicao")
+
+        # Abre em edição do único item, exibindo o botão para inserir novo lançamento
+        expect(btn_add).to_have_text("Alterar")
+        expect(btn_novo).to_be_visible()
+
+        btn_novo.click()
+        expect(page.locator("#detMesContainer")).to_be_hidden()
+        expect(btn_novo).to_be_hidden()
+        expect(page.locator("#aV")).to_have_value("")
+        expect(page.locator("#aN")).to_have_value("")
+        expect(btn_add).to_have_text("+ Lançar")
+        expect(btn_close).to_have_text("Salvar e fechar")
+
+        fill_input(page, "#aV", "50,00")
+        fill_input(page, "#aN", "Extra cartao")
+        btn_add.click()
+        wait_for_load(page)
+
+        expect(page.locator("#detL .di")).to_have_count(2)
+        expect(page.locator("#detTotal")).to_contain_text("150,00")
+
+        page.click('#ovDet button:has-text("Fechar")')
+        wait_for_load(page)
+        modal_should_be_hidden(page, "ovDet")
+
+    def test_cancelar_edicao_categoria_multiplos(self, page: Page):
+        # Em categoria com múltiplos (ex: Outros), clicar no lápis permite sair da edição sem salvar
+        dados = get_table_data(page)
+        if not any("OutrosCancelTest" in (row[0] or "") for row in dados):
+            criar_categoria(page, "OutrosCancelTest", permite_multiplos=True)
+        criar_despesa(page, "OutrosCancelTest", 7, "80,00", "Item original")
+        wait_for_table(page)
+        dados = get_table_data(page)
+        linha_idx = _encontrar_indice(dados, "OutrosCancelTest")
+        assert linha_idx is not None
+
+        page.click(f"#tw table tbody tr:nth-child({linha_idx + 1}) td:nth-child(8)")
+        page.wait_for_selector("#ovDet.show", timeout=3000)
+
+        btn_add = page.locator('#ovDet button[onclick="addLanc()"]')
+        expect(btn_add).to_have_text("+ Lançar")
+
+        page.locator("#detL .btn-edit").first.click()
+        expect(btn_add).to_have_text("Alterar")
+        expect(page.locator("#detBtnCancelarEdicao")).to_be_visible()
+
+        page.locator("#detBtnCancelarEdicao").click()
+        expect(page.locator("#detMesContainer")).to_be_hidden()
+        expect(page.locator("#detBtnCancelarEdicao")).to_be_hidden()
+        expect(page.locator("#aV")).to_have_value("")
+        expect(btn_add).to_have_text("+ Lançar")
 
         page.click('#ovDet button:has-text("Fechar")')
         wait_for_load(page)

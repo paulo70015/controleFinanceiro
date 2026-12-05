@@ -36,7 +36,8 @@ function injetarLayoutModalDRY(modalId, cfg) {
         ${cfg.inputs}
         <button class="btn bv bs" ${cfg.btnSaveId ? `id="${cfg.btnSaveId}"` : ''} onclick="${cfg.fnSave}">+ Lançar</button>
       </div>
-      <div class="mb">
+      <div class="mb" style="flex-wrap:wrap">
+        ${cfg.btnCancelEditId ? `<button type="button" class="btn bv" id="${cfg.btnCancelEditId}" style="display:none;margin-right:auto" onclick="${cfg.fnCancelEdit}" title="Sair da edição e inserir novo lançamento">${window.iconSVG('plus', 'sm')} Novo</button>` : ''}
         <button class="btn btn-undo" id="${cfg.btnUndoId}" style="display:none;" onclick="${cfg.fnUndo}">↩ Desfazer</button>
         <button class="btn" onclick="${cfg.fnClose}">Fechar</button>
         <button class="btn ba" ${cfg.btnSaveCloseId ? `id="${cfg.btnSaveCloseId}"` : ''} onclick="${cfg.fnSaveClose}">Salvar e fechar</button>
@@ -120,6 +121,8 @@ function abrirDep(contaId, contaNome, mes) {
       <input type="text" id="depN" placeholder="Nota" class="ab-nota">
     `,
     fnSave: 'salvarDeposito()',
+    btnCancelEditId: 'depBtnCancelarEdicao',
+    fnCancelEdit: 'cancelarEdicaoDep()',
     btnUndoId: 'depBtnUndo',
     fnUndo: 'desfazerDep()',
     fnClose: 'fecharEefetivarDep()',
@@ -137,8 +140,7 @@ function abrirDep(contaId, contaNome, mes) {
     return;
   }
   depContaNome.innerHTML = tituloFormatado;
-  depV.value = '';
-  depN.value = '';
+  cancelarEdicaoDep(false);
   const saldoAtual = (dados.saldos && dados.saldos[String(contaId)]) ?
     (dados.saldos[String(contaId)][mes] || 0) : 0;
   const elS = document.getElementById('depSaldoAtual');
@@ -301,10 +303,7 @@ async function salvarDeposito() {
         if (isEdit && typeof depUndoManager !== 'undefined') {
           depUndoManager.push({ type: 'edit', url, oldBody: { valor: depOriginalData.valor, nota: depOriginalData.nota || '' } });
         }
-        if (typeof depEditandoId !== 'undefined') depEditandoId = null;
-        if (typeof toggleEditUiDet !== 'undefined') toggleEditUiDet(false, true);
-    depV.value = '';
-    depN.value = '';
+        cancelarEdicaoDep(false);
     await debouncedLoad();
     const saldoAtual = (dados.saldos && dados.saldos[String(depCtx.contaId)]) ?
       (dados.saldos[String(depCtx.contaId)][depCtx.mes] || 0) : 0;
@@ -322,10 +321,29 @@ async function salvarDeposito() {
   }
 }
 
+function cancelarEdicaoDep(focarValor = true) {
+  window.cancelarEdicaoInline({
+    onReset: () => {
+      if (typeof depEditandoId !== 'undefined') depEditandoId = null;
+      if (typeof depOriginalData !== 'undefined') depOriginalData = null;
+    },
+    campos: [
+      { id: 'depV', valor: '' },
+      { id: 'depN', valor: '' }
+    ],
+    toggleFn: isEdit => { if (typeof toggleEditUiDet === 'function') toggleEditUiDet(isEdit, true); },
+    focusId: 'depV',
+    focar: focarValor
+  });
+}
+
 async function delDep(id) {
   if (typeof isAnoBloqueado !== 'undefined' && isAnoBloqueado) return alert('Este ano está travado. Desbloqueie para alterar.');
   depDeleteQueue.push(id);
   depUndoManager.push({type: 'delete', id: id});
+  if (typeof depEditandoId !== 'undefined' && depEditandoId === id) {
+    cancelarEdicaoDep(false);
+  }
   carregarDep(depCtx.contaId, depCtx.mes);
 }
 
@@ -341,8 +359,7 @@ async function fecharEefetivarDep() {
     depUndoManager.clear();
     await debouncedLoad();
   }
-  if (typeof depEditandoId !== 'undefined') depEditandoId = null;
-  if (typeof toggleEditUiDet !== 'undefined') toggleEditUiDet(false, true);
+  cancelarEdicaoDep(false);
   fecharModal('ovDep');
 }
 
@@ -398,6 +415,8 @@ function abrirMov(mes) {
     `,
     btnSaveId: 'movBtnSave',
     fnSave: 'salvarMov()',
+    btnCancelEditId: 'movBtnCancelarEdicao',
+    fnCancelEdit: 'cancelarEdicaoMov()',
     btnUndoId: 'movBtnUndo',
     fnUndo: 'desfazerMov()',
     fnClose: 'fecharEefetivarMov()',
@@ -427,6 +446,7 @@ function abrirMov(mes) {
   if (document.getElementById('movConta')) document.getElementById('movConta').disabled = locked;
   if (document.getElementById('movValor')) document.getElementById('movValor').disabled = locked;
   if (document.getElementById('movNota')) document.getElementById('movNota').disabled = locked;
+  if (document.getElementById('movTipo')) document.getElementById('movTipo').disabled = locked;
   
   const btnSave = document.getElementById('movBtnSave');
   if (btnSave) btnSave.style.display = locked ? 'none' : 'inline-block';
@@ -434,6 +454,7 @@ function abrirMov(mes) {
   if (btnSaveClose) btnSaveClose.style.display = locked ? 'none' : 'inline-block';
   const btnUndo = document.getElementById('movBtnUndo');
   if (btnUndo) btnUndo.style.display = 'none';
+  cancelarEdicaoMov(false);
 
   carregarMovLocal();
   abrirModal('ovMov');
@@ -441,22 +462,47 @@ function abrirMov(mes) {
 }
 
 window.editarMov = function(id, conta_id, valor, nota, tipo) {
-  movEditando = true;
-  movOriginalData = { id, conta_id, valor, nota, tipo: tipo || '' };
-  document.getElementById('movConta').value = conta_id;
-  document.getElementById('movValor').value = fmtNum(valor);
-  document.getElementById('movNota').value = nota || '';
-  const selTipo = document.getElementById('movTipo');
-  if (selTipo) selTipo.value = tipo || '';
-  toggleEditUiMov(true);
-  focarCampo('movValor');
+  window.iniciarEdicaoInline({
+    checkLock: true,
+    onInit: () => {
+      movEditando = true;
+      movOriginalData = { id, conta_id, valor, nota, tipo: tipo || '' };
+    },
+    campos: [
+      { id: 'movConta', valor: conta_id },
+      { id: 'movValor', valor: valor, formatar: v => fmtNum(v) },
+      { id: 'movNota', valor: nota || '' },
+      { id: 'movTipo', valor: tipo || '' }
+    ],
+    toggleFn: isEdit => toggleEditUiMov(isEdit),
+    focusId: 'movValor'
+  });
 };
 
+function cancelarEdicaoMov(focarValor = true) {
+  window.cancelarEdicaoInline({
+    onReset: () => {
+      movEditando = false;
+      movOriginalData = null;
+    },
+    campos: [
+      { id: 'movValor', valor: '' },
+      { id: 'movNota', valor: '' },
+      { id: 'movTipo', valor: '' }
+    ],
+    toggleFn: isEdit => toggleEditUiMov(isEdit),
+    focusId: 'movValor',
+    focar: focarValor
+  });
+}
+
 function toggleEditUiMov(isEdit) {
-  const b1 = document.getElementById('movBtnSave');
-  const b2 = document.getElementById('movBtnSaveClose');
-  if (b1) b1.textContent = isEdit ? 'Alterar' : '+ Lançar';
-  if (b2) b2.textContent = isEdit ? 'Alterar e fechar' : 'Salvar e fechar';
+  window.atualizarUiEdicaoModal({
+    isEdit,
+    btnSaveSelector: '#movBtnSave',
+    btnSaveCloseSelector: '#movBtnSaveClose',
+    btnCancelId: 'movBtnCancelarEdicao'
+  });
 }
 
 function carregarMovLocal() {
@@ -519,12 +565,7 @@ async function salvarMov() {
       document.getElementById('movBtnUndo').style.display = 'inline-block';
     }
 
-    movEditando = false;
-    toggleEditUiMov(false);
-    document.getElementById('movValor').value = '';
-    const selTipo = document.getElementById('movTipo');
-    if (selTipo) selTipo.value = '';
-    document.getElementById('movNota').value = '';
+    cancelarEdicaoMov(false);
 
     await debouncedLoad();
     carregarMovLocal();
@@ -546,6 +587,9 @@ function delMov(id) {
   if (btnUndo) btnUndo.style.display = 'inline-block';
   
   movDeleteQueue.push(id);
+  if (movEditando && movOriginalData && movOriginalData.id === id) {
+    cancelarEdicaoMov(false);
+  }
   carregarMovLocal();
 }
 
@@ -583,8 +627,7 @@ async function fecharEefetivarMov() {
   
   movDeleteQueue = [];
   movUndoStack = [];
-  movEditando = false;
-  toggleEditUiMov(false);
+  cancelarEdicaoMov(false);
   
   fecharModal('ovMov');
 }

@@ -173,8 +173,9 @@
       <span>Não somar no total do mês (Despesa de Cartão)</span>
     </label>
   </div>
-  <div class="mb" style="margin-top:8px">
+  <div class="mb" style="margin-top:8px;flex-wrap:wrap">
       <button class="btn br" id="detBtnExcluirUnico" style="display:none;margin-right:auto" onclick="excluirLancamentoUnicoDet()" title="Excluir lançamento"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-trash-2"></use></svg> Excluir</button>
+      <button type="button" class="btn bv" id="detBtnCancelarEdicao" style="display:none;margin-right:auto" onclick="cancelarEdicaoDet()" title="Sair da edição e inserir novo lançamento"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-plus"></use></svg> Novo</button>
       <button class="btn" id="detBtnUndo" style="display:none;background:var(--warning);color:#fff" onclick="desfazerDet()"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-undo-2"></use></svg> Desfazer</button>
       <button class="btn" onclick="fecharEefetivarDet()">Fechar</button>
       <button class="btn ba" onclick="addLancEFechar()">Salvar e Fechar</button>
@@ -312,7 +313,8 @@
     <input type="text" id="depN" placeholder="Nota" style="flex:2;min-width:90px;padding:8px 12px;border:1px solid var(--border);background:var(--bg-card);color:var(--text-main);border-radius:6px;font-family:var(--font-body)">
     <button class="btn bv bs" onclick="salvarDeposito()"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-plus"></use></svg> Lançar</button>
   </div>
-  <div class="mb" style="margin-top:8px">
+  <div class="mb" style="margin-top:8px;flex-wrap:wrap">
+    <button type="button" class="btn bv" id="depBtnCancelarEdicao" style="display:none;margin-right:auto" onclick="cancelarEdicaoDep()" title="Sair da edição e inserir novo lançamento"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-plus"></use></svg> Novo</button>
     <button class="btn" id="depBtnUndo" style="display:none;background:var(--warning);color:#fff" onclick="desfazerDep()"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-undo-2"></use></svg> Desfazer</button>
     <button class="btn" onclick="fecharEefetivarDep()">Fechar</button>
     <button class="btn ba" onclick="salvarDepositoEFechar()">Salvar e Fechar</button>
@@ -379,7 +381,8 @@
     </label>
   </div>
   <small id="rendLancReflexoInfo" style="display:none;margin-top:8px;padding:6px 8px;border-radius:6px;background:var(--bg-body);border:1px solid var(--border);color:var(--text-muted);font-size:12px;line-height:1.35"></small>
-  <div class="mb" style="margin-top:8px">
+  <div class="mb" style="margin-top:8px;flex-wrap:wrap">
+    <button type="button" class="btn bv" id="rendBtnCancelarEdicao" style="display:none;margin-right:auto" onclick="cancelarEdicaoRend()" title="Sair da edição e inserir novo lançamento"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-plus"></use></svg> Novo</button>
     <button class="btn" id="rendBtnUndo" style="display:none;background:var(--warning);color:#fff" onclick="desfazerRend()"><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons/sprite.svg#icon-undo-2"></use></svg> Desfazer</button>
     <button class="btn" onclick="fecharEefetivarRend()">Fechar</button>
     <button class="btn ba" onclick="salvarRendimentoLancamentoEFechar()">Salvar e Fechar</button>

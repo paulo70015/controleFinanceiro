@@ -7,10 +7,31 @@ var rendOriginalData = null;
 const rendUndoManager = new UndoManager('rendBtnUndo', { get queue() { return rendDeleteQueue; }, set queue(v) { rendDeleteQueue = v; } });
 
 function toggleEditUiRend(isEdit) {
-  const b1 = document.querySelector('button[onclick="salvarRendimentoLancamento()"]');
-  const b2 = document.querySelector('button[onclick="salvarRendimentoLancamentoEFechar()"]');
-  if (b1) b1.textContent = isEdit ? 'Alterar' : '+ Lançar';
-  if (b2) b2.textContent = isEdit ? 'Alterar e fechar' : 'Salvar e fechar';
+  window.atualizarUiEdicaoModal({
+    isEdit,
+    btnSaveSelector: 'button[onclick="salvarRendimentoLancamento()"]',
+    btnSaveCloseSelector: 'button[onclick="salvarRendimentoLancamentoEFechar()"]',
+    btnCancelId: 'rendBtnCancelarEdicao'
+  });
+}
+
+function cancelarEdicaoRend(focarValor = true) {
+  const tipoAtual = document.getElementById('rendLancTipo')?.value || 'aporte';
+  window.cancelarEdicaoInline({
+    onReset: () => {
+      rendEditandoId = null;
+      rendOriginalData = null;
+    },
+    campos: [
+      { id: 'rendLancValor', valor: '' },
+      { id: 'rendLancDiff', valor: tipoAtual === 'rendimento', type: 'checkbox' },
+      { id: 'rendLancIgnorarReflexo', valor: false, type: 'checkbox' }
+    ],
+    toggleFn: isEdit => toggleEditUiRend(isEdit),
+    afterReset: () => atualizarRendLancDiffUi(),
+    focusId: 'rendLancValor',
+    focar: focarValor
+  });
 }
 
 function atualizarRendLancDiffUi() {
@@ -779,18 +800,15 @@ async function abrirRendimentoLanc(localId, localNome, mes) {
   if (!tipoEl) return;
   tipoEl.value = 'aporte';
   const valEl = document.getElementById('rendLancValor');
-  if (valEl) valEl.value = '';
   const diffEl = document.getElementById('rendLancDiff');
-  if (diffEl) diffEl.checked = true;
   const ignorarEl = document.getElementById('rendLancIgnorarReflexo');
-  if (ignorarEl) ignorarEl.checked = false;
 
   const locked = typeof isAnoBloqueado !== 'undefined' && isAnoBloqueado;
   tipoEl.disabled = locked;
   if (valEl) valEl.disabled = locked;
   if (diffEl) diffEl.disabled = locked;
   if (ignorarEl) ignorarEl.disabled = locked;
-  atualizarRendLancDiffUi();
+  cancelarEdicaoRend(false);
   const b1 = document.querySelector('button[onclick="salvarRendimentoLancamento()"]');
   const b2 = document.querySelector('button[onclick="salvarRendimentoLancamentoEFechar()"]');
   if (b1) b1.style.display = locked ? 'none' : 'inline-block';
@@ -808,8 +826,6 @@ async function abrirRendimentoLanc(localId, localNome, mes) {
 
   const undoBtn = document.getElementById('rendBtnUndo');
   if (undoBtn) undoBtn.style.display = 'none';
-  rendEditandoId = null;
-  toggleEditUiRend(false);
 
   abrirModal('ovRendLanc');
   await carregarRendimentoDetalhe();
@@ -912,8 +928,7 @@ async function salvarRendimentoLancamento() {
         rendUndoManager.push({ type: 'edit', url, oldBody: rendOriginalData });
       }
     }
-    rendEditandoId = null;
-    toggleEditUiRend(false);
+    cancelarEdicaoRend(false);
 
     for (const id of rendDeleteQueue) {
       await fetch('/api/rendimento/lancamento/' + id, {method: 'DELETE'});
@@ -921,12 +936,6 @@ async function salvarRendimentoLancamento() {
     rendDeleteQueue = [];
     rendUndoManager.clear();
 
-    const valInput = document.getElementById('rendLancValor');
-    if (valInput) valInput.value = '';
-    if (diffEl && !rendEditandoId) diffEl.checked = tipo === 'rendimento';
-    const ignorarResetEl = document.getElementById('rendLancIgnorarReflexo');
-    if (ignorarResetEl) ignorarResetEl.checked = false;
-    atualizarRendLancDiffUi();
     await debouncedLoad();
     setView('rendimentos', false);
     await carregarRendimentoDetalhe();
@@ -944,7 +953,7 @@ async function salvarRendimentoLancamentoEFechar() {
     const ok = await salvarRendimentoLancamento();
     if (ok) fecharModal('ovRendLanc');
   } else {
-    fecharModal('ovRendLanc');
+    await fecharEefetivarRend();
   }
 }
 
@@ -957,10 +966,7 @@ async function fecharEefetivarRend() {
     rendUndoManager.clear();
     await debouncedLoad();
   }
-  rendEditandoId = null;
-  const ignorarEl = document.getElementById('rendLancIgnorarReflexo');
-  if (ignorarEl) ignorarEl.checked = false;
-  toggleEditUiRend(false);
+  cancelarEdicaoRend(false);
   fecharModal('ovRendLanc');
 }
 
@@ -968,6 +974,9 @@ function excluirRendimentoLancamento(lancamentoId) {
   if (typeof isAnoBloqueado !== 'undefined' && isAnoBloqueado) return alert('Este ano está travado.');
   rendDeleteQueue.push(lancamentoId);
   rendUndoManager.push({type: 'delete', id: lancamentoId});
+  if (rendEditandoId === lancamentoId) {
+    cancelarEdicaoRend(false);
+  }
   carregarRendimentoDetalhe();
 }
 
